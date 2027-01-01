@@ -14,38 +14,31 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Shell wrapper for workstreams CLI that handles directory changes.
+# v1 shell wrapper. Source from bash or zsh; no JSON parser or eval is needed.
 # Usage: source this file or add the workstreams function to your shell profile.
 
 workstreams() {
-    local cmd="$1"
-
-    # Commands that may change the working directory (includes empty cmd for root TUI)
-    if [[ -z "$cmd" || "$cmd" == "add" || "$cmd" == "switch" || "$cmd" == "sw" || "$cmd" == "remove" || "$cmd" == "rm" ]]; then
-        local temp_file
-        temp_file=$(mktemp)
-
-        # Run command with stderr redirected to temp file while still displaying it
-        command workstreams "$@" 2> >(tee "$temp_file" >&2)
-        local exit_code=$?
-
-        # Look for directory change indicator in stderr
-        local target_dir
-        target_dir=$(grep "^WS_CHDIR:" "$temp_file" 2>/dev/null | sed 's/^WS_CHDIR://')
-
-        rm -f "$temp_file"
-
-        if [[ -n "$target_dir" && -d "$target_dir" ]]; then
-            cd "$target_dir" || echo "Warning: Failed to change to directory: $target_dir"
-        fi
-
-        return $exit_code
-    else
-        command workstreams "$@"
+    local context_file exit_code context_key context_value
+    context_file=$(mktemp) || return 1
+    command workstreams --context-file "$context_file" --context-format nul "$@"
+    exit_code=$?
+    if [[ "$exit_code" == 0 && -s "$context_file" ]]; then
+        while IFS= read -r -d '' context_key && IFS= read -r -d '' context_value; do
+            if [[ "$context_key" == __cwd ]]; then
+                if ! cd -- "$context_value"; then
+                    rm -f "$context_file"
+                    return 1
+                fi
+            else
+                case "$context_key" in
+                    WORKSTREAM_HOME|WORKSTREAM_TYPE|WORKSTREAM_ID|WORKSTREAM_KEY|WORKSTREAM_DIR|WORKSTREAM_FEATURE_ID|WORKSTREAM_FEATURE_KEY|WORKSTREAM_FEATURE_DIR)
+                        if [[ -n "$context_value" ]]; then export "$context_key=$context_value"; else unset "$context_key"; fi
+                        ;;
+                    *) rm -f "$context_file"; return 1 ;;
+                esac
+            fi
+        done < "$context_file"
     fi
+    rm -f "$context_file"
+    return "$exit_code"
 }
-
-# Completion support (if the binary supports it)
-if command -v workstreams >/dev/null 2>&1; then
-    complete -F _workstreams workstreams 2>/dev/null || true
-fi
