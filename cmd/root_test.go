@@ -90,3 +90,52 @@ func TestInjectedMultiplexerAndContextFile(t *testing.T) {
 		t.Fatal("lost task after terminal failure")
 	}
 }
+
+func TestBackendSelectionUsesFlagsAndResolvedConfiguration(t *testing.T) {
+	t.Setenv("HERDR_ENV", "1")
+	t.Setenv("HERDR_SOCKET_PATH", "")
+	for _, test := range []struct {
+		name string
+		mode string
+		want string
+	}{
+		{name: "ordinary shell override", mode: "none"},
+		{name: "invalid backend", mode: "invalid", want: "unknown multiplexer"},
+		{name: "auto discovery failure", mode: "auto", want: "HERDR_SOCKET_PATH"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			command := NewCommand(nil, nil)
+			var output bytes.Buffer
+			command.SetOut(&output)
+			command.SetErr(&output)
+			command.SetArgs([]string{"types", "list", "--json", "--config-dir", t.TempDir(), "--multiplexer", test.mode})
+			err := command.Execute()
+			if test.want != "" {
+				if err == nil || !strings.Contains(err.Error(), test.want) {
+					t.Fatalf("got %v, expected %q", err, test.want)
+				}
+				return
+			}
+			if err != nil || strings.TrimSpace(output.String()) != "[]" {
+				t.Fatalf("ordinary-shell command: %q, %v", output.String(), err)
+			}
+		})
+	}
+}
+
+func TestInjectedBackendDoesNotDiscoverTheLiveTerminal(t *testing.T) {
+	t.Setenv("HERDR_ENV", "1")
+	t.Setenv("HERDR_SOCKET_PATH", "")
+	store, err := workflow.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := NewCommand(store, &mockMultiplexer{})
+	var output bytes.Buffer
+	command.SetOut(&output)
+	command.SetErr(&output)
+	command.SetArgs([]string{"types", "list", "--json"})
+	if err := command.Execute(); err != nil || strings.TrimSpace(output.String()) != "[]" {
+		t.Fatalf("injected backend depended on Herdr discovery: %q, %v", output.String(), err)
+	}
+}

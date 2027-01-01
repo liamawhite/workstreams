@@ -5,7 +5,9 @@ Every selected shell starts at the home root with explicit task context. Home
 repositories own agent instructions, shared Git storage, and feature worktrees.
 
 **v1 is a breaking change.** Read [MIGRATING.md](MIGRATING.md) before replacing a
-v0 binary or shell wrapper. The first development release is `v1.0.0-dev1`.
+v0 binary or shell wrapper. The latest published prerelease is `v1.0.0-dev2`;
+the Herdr adapter described below requires this source checkout until the next
+release includes it.
 
 ## Installation
 
@@ -13,10 +15,10 @@ Download the archive for your platform from the [releases page](https://github.c
 and put the binary on your `PATH`. Each archive includes `workstreams.sh` and
 `MIGRATING.md`.
 
-Or install this development release from source:
+Or install from a checkout of this source:
 
 ```sh
-go install github.com/liamawhite/workstreams@v1.0.0-dev1
+go install .
 ```
 
 Source the matching shell wrapper in bash or zsh:
@@ -30,11 +32,12 @@ reads NUL-delimited fields from the Go CLI without Python, jq, or `eval`.
 
 ## Types and home repositories
 
-Each type has an independent home repository and local checkout. During migration,
-use a separate configuration directory so v0 can continue using its old data:
+Each type has an independent home repository and local checkout. Configuration
+stays in `~/.workstreams`; there is no separate v1 configuration directory.
+Back up and convert v0 configurations as described in [MIGRATING.md](MIGRATING.md)
+before replacing an installation. For a new type:
 
 ```sh
-export WORKSTREAMS_CONFIG_DIR="$HOME/.config/workstreams-v1"
 workstreams types add istio \
   --repository git@github.com:liamawhite/istio-development.git
 workstreams home setup --type istio
@@ -65,8 +68,10 @@ workstreams feature list
 ```
 
 Run `workstreams` to open the workstream picker, or `workstreams feature` for the
-current workstream's feature picker. Use `j`/`k` to navigate, Enter to select,
-`a` to create, and Escape to cancel.
+current workstream's feature picker. Use arrows or `j`/`k` to navigate, Enter to
+open, `/` to filter, and `a` or Ctrl+N to create. Escape clears a filter before
+closing the picker; Ctrl+C closes from any state. During filtering, Ctrl+N creates
+while ordinary letters remain search text.
 
 Without shell integration, supply explicit selectors:
 
@@ -125,6 +130,47 @@ selectors, an injected multiplexer backend, or validated shell context rather th
 from the current directory alone. Selecting a workstream clears stale feature
 variables. Run `workstreams --help` for all commands and flags.
 
-Terminal operations use a backend-neutral `Multiplexer` interface. This release
-includes ordinary-shell behavior and test mocks; the Herdr adapter and keyboard
-integration follow separately. Workstreams never launches or prompts an agent.
+## Herdr integration
+
+Terminal operations use a backend-neutral `Multiplexer` interface. Inside a
+Herdr-managed shell or popup, the default `--multiplexer auto` selects the Herdr
+adapter. It talks directly to the local socket; the Herdr CLI, Python, and jq are
+not required for these operations. Outside Herdr, the same commands use
+ordinary-shell behavior.
+
+Selecting a workstream creates or focuses its workspace. Selecting a feature
+creates or focuses its named tab. New shells start at the home repository root
+with the selected task environment. An initial workstream tab is named
+`Overview` and has no feature assigned. Workstreams never launches or prompts an
+agent; start agents manually from feature shells.
+
+Backend selection can be overridden for a command:
+
+```sh
+workstreams --multiplexer none switch gateway-improvements --type istio
+workstreams --multiplexer herdr feature switch connection-draining
+```
+
+`none` bypasses terminal integration while retaining shell context handoff.
+`herdr` requires a Herdr-managed terminal and reports missing connection context
+instead of falling back silently. Discovery belongs to the application boundary;
+workflow services and command handlers receive the injected interface.
+
+Terminal bindings are local state under
+`<config-dir>/multiplexers/herdr/`, scoped to the socket endpoint and stable task
+IDs. Workspace and tab labels are presentation, not identity. Renaming a task
+updates its managed surface without moving directories. Closed surfaces are
+recreated when reopened; unrelated spaces with matching labels are never adopted.
+Keep the binding state when moving an existing configuration.
+
+Spaces created by the earlier shell bridge have no adapter bindings. The first
+adapter-managed selection creates a new surface rather than silently claiming an
+old space. Existing processes and source checkouts remain intact. If a create
+request loses its response, the adapter reports the uncertain operation instead
+of retrying and risking duplicates. Task metadata remains saved for recovery.
+
+Herdr popup commands can invoke `workstreams --multiplexer herdr` or
+`workstreams --multiplexer herdr feature` directly. The shell wrapper still
+performs shell-local directory and environment
+switching; sidebar styling and optional display metadata synchronization remain
+Herdr configuration.
