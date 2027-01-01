@@ -23,7 +23,7 @@ archives:
       - tar.gz
     files:
       - LICENSE
-      - MIGRATING.md
+      - README.md
       - workstreams.sh
     name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
 
@@ -36,8 +36,9 @@ release:
   footer: |
     ## Workstreams v1 shell integration
 
-    This major release uses home-backed types and feature metadata. Read
-    MIGRATING.md before replacing a v0 installation. Source workstreams.sh from
-    this release in bash or zsh to enable home-directory and feature-context
-    switching. The wrapper reads NUL-delimited context from the Go CLI without
-    an external parser or evaluating shell text.
+    This release uses home-backed types and feature metadata. Source
+    workstreams.sh from this release in bash or zsh to enable home-directory
+    and feature-context switching. The wrapper reads NUL-delimited context
+    from the Go CLI without an external parser or evaluating shell text.
+
+    See README.md for installation, type setup, and Herdr integration.

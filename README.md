@@ -4,16 +4,11 @@ Manage independent features inside workstreams, with one home repository per typ
 Every selected shell starts at the home root with explicit task context. Home
 repositories own agent instructions, shared Git storage, and feature worktrees.
 
-**v1 is a breaking change.** Read [MIGRATING.md](MIGRATING.md) before replacing a
-v0 binary or shell wrapper. The latest published prerelease is `v1.0.0-dev2`;
-the Herdr adapter described below requires this source checkout until the next
-release includes it.
-
 ## Installation
 
 Download the archive for your platform from the [releases page](https://github.com/liamawhite/workstreams/releases)
 and put the binary on your `PATH`. Each archive includes `workstreams.sh` and
-`MIGRATING.md`.
+this README.
 
 Or install from a checkout of this source:
 
@@ -33,9 +28,7 @@ reads NUL-delimited fields from the Go CLI without Python, jq, or `eval`.
 ## Types and home repositories
 
 Each type has an independent home repository and local checkout. Configuration
-stays in `~/.workstreams`; there is no separate v1 configuration directory.
-Back up and convert v0 configurations as described in [MIGRATING.md](MIGRATING.md)
-before replacing an installation. For a new type:
+stays in `~/.workstreams`. For a new type:
 
 ```sh
 workstreams types add istio \
