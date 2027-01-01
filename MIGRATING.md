@@ -3,8 +3,8 @@
 v1 replaces per-workstream clones and type hooks with one home repository per
 type, workstreams inside that home, and independent features within a workstream.
 The installed v0 CLI, existing directories, and running terminals are unchanged
-until you explicitly replace them. This development branch reports `1.0.0-dev`;
-publish the final implementation as `v1.0.0`.
+until you explicitly replace them. The first development release is
+`v1.0.0-dev1`; publish the final implementation as `v1.0.0`.
 
 ## First setup
 

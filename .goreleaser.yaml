@@ -32,6 +32,7 @@ checksum:
 
 release:
   draft: false
+  prerelease: auto
   footer: |
     ## Workstreams v1 shell integration
 

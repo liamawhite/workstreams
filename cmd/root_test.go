@@ -79,6 +79,9 @@ func TestInjectedMultiplexerAndContextFile(t *testing.T) {
 	if !bytes.Contains(data, []byte("WORKSTREAM_FEATURE_KEY\x00feature\x00")) {
 		t.Fatal("invalid NUL context")
 	}
+	if output, err := run("current", "--type", "istio", "--workstream", "work", "--feature", "feature"); err != nil || output != "work\n" {
+		t.Fatalf("current workstream display name: %q, %v", output, err)
+	}
 	mux.err = errors.New("mock terminal failure")
 	if _, err := run("feature", "add", "saved", "--type", "istio", "--workstream", "work"); err == nil || !strings.Contains(err.Error(), "task data is saved") {
 		t.Fatalf("failure: %v", err)

@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var Version = "1.0.0-dev"
+var Version = "1.0.0-dev1"
 var Commit = "none"
 var BuildTime = "unknown"
 
@@ -50,6 +50,7 @@ func NewCommand(store *workflow.Store, mux multiplexer.Multiplexer) *cobra.Comma
 	root.PersistentFlags().StringVar(&a.contextFile, "context-file", "", "write structured shell context after successful selection")
 	root.PersistentFlags().StringVar(&a.contextFormat, "context-format", "json", "shell context file format: json or nul")
 	root.AddCommand(a.typesCommand(), a.homeCommand(), a.featureCommand())
+	root.AddCommand(a.currentCommand())
 	for _, action := range []string{"add", "switch", "list", "rename", "archive", "restore"} {
 		root.AddCommand(a.taskCommand(action, false))
 	}
