@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/liamawhite/workstreams/pkg/workflow"
 )
 
@@ -40,7 +40,7 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = size.Height
 		return m, nil
 	}
-	key, ok := message.(tea.KeyMsg)
+	key, ok := message.(tea.KeyPressMsg)
 	if ok {
 		switch key.String() {
 		case "ctrl+c", "esc":
@@ -83,7 +83,13 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m model) View() string {
+func (m model) View() tea.View {
+	view := tea.NewView(m.content())
+	view.AltScreen = true
+	return view
+}
+
+func (m model) content() string {
 	title := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("205")).Render(m.title)
 	if m.editing {
 		return title + "\n\n" + m.input.View() + "\n\nenter confirm · esc cancel\n"
@@ -118,7 +124,7 @@ func (m model) View() string {
 }
 
 func Pick(title string, items []Item, allowCreate bool) (Result, error) {
-	result, err := tea.NewProgram(model{title: title, items: items, allowCreate: allowCreate}, tea.WithAltScreen()).Run()
+	result, err := tea.NewProgram(model{title: title, items: items, allowCreate: allowCreate}).Run()
 	if err != nil {
 		return Result{}, err
 	}
@@ -129,8 +135,8 @@ func Name(title string) (string, error) {
 	input := textinput.New()
 	input.Focus()
 	input.CharLimit = 128
-	input.Width = 60
-	result, err := tea.NewProgram(model{title: title, editing: true, input: input}, tea.WithAltScreen()).Run()
+	input.SetWidth(60)
+	result, err := tea.NewProgram(model{title: title, editing: true, input: input}).Run()
 	if err != nil {
 		return "", err
 	}

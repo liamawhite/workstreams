@@ -17,7 +17,7 @@ import (
 
 	"github.com/gofrs/flock"
 	"github.com/google/uuid"
-	yaml "gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 const SchemaVersion = 2
