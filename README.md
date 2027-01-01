@@ -36,14 +36,21 @@ use a separate configuration directory so v0 can continue using its old data:
 ```sh
 export WORKSTREAMS_CONFIG_DIR="$HOME/.config/workstreams-v1"
 workstreams types add istio \
-  --repository git@github.com:liamawhite/istio-development.git \
-  --home "$HOME/github.com/liamawhite/istio-development"
+  --repository git@github.com:liamawhite/istio-development.git
 workstreams home setup --type istio
 workstreams types list
 ```
 
-Setup clones a missing home once or validates its existing Git root and origin.
-It does not reset existing work, change remotes, or run old type hooks. Add other
+Type homes default to `~/workstreams/<type-key>/`, so the Istio home above is
+`~/workstreams/istio/`. The directory key is derived from the type's name. Use
+`--home /another/path` with `types add` to override it. The selected absolute path
+is stored in the type's existing `home.path` field in
+`~/.workstreams/types/<type-key>/config.yaml` (or under the selected configuration
+directory). Existing configured homes are unchanged.
+
+Adding a type registers its configuration. Setup clones a missing home once or
+validates its existing Git root and origin. It does not reset existing work,
+change remotes, or run old type hooks. Add other
 types with their own repository URLs and distinct home paths. Configuration lives
 in `types/<key>/config.yaml` within the selected configuration directory.
 
@@ -85,7 +92,7 @@ worktree-aware cleanup belongs to the home repository's tooling.
 ## Directory layout
 
 ```text
-istio-development/
+~/workstreams/istio/              # istio-development home checkout
   AGENTS.md
   CLAUDE.md
   .repos/                         # shared Git storage, owned by home tooling

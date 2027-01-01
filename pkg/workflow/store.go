@@ -306,6 +306,13 @@ func (s *Store) AddType(ctx context.Context, name, repository, home string) (Typ
 	if strings.TrimSpace(repository) == "" || strings.HasPrefix(repository, "-") {
 		return Type{}, errors.New("--repository is required and must not start with a dash")
 	}
+	if home == "" {
+		userHome, err := os.UserHomeDir()
+		if err != nil {
+			return Type{}, fmt.Errorf("resolving default type home: %w", err)
+		}
+		home = filepath.Join(userHome, "workstreams", key)
+	}
 	home, err = canonicalPath(home)
 	if err != nil {
 		return Type{}, err

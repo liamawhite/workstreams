@@ -14,13 +14,23 @@ using its existing configuration. For example:
 ```sh
 export WORKSTREAMS_CONFIG_DIR="$HOME/.config/workstreams-v1"
 workstreams types add istio \
-  --repository git@github.com:liamawhite/istio-development.git \
-  --home "$HOME/github.com/liamawhite/istio-development"
+  --repository git@github.com:liamawhite/istio-development.git
 workstreams home setup --type istio
 ```
 
-`add` also ensures the home checkout exists. Setup validates an existing checkout
-and its configured origin without fetching, resetting, or changing its remotes.
+New types default to `~/workstreams/<type-key>/`; this example registers
+`~/workstreams/istio/`. `types add --home /another/path` selects an explicit
+override. Type registration stores the resolved absolute path in the existing
+type configuration's `home.path` field and does not clone until `home setup` or
+workstream creation. Existing configured home paths remain
+unchanged; this default does not move existing repositories or old workstreams.
+
+If a legacy directory already occupies the default path, setup validates it and
+refuses an incompatible checkout or non-repository directory. Choose an override
+or migrate that directory deliberately; existing files are not overwritten.
+
+Workstream `add` also ensures the home checkout exists. Setup validates an existing
+checkout and its configured origin without fetching, resetting, or changing its remotes.
 Use the exact origin URL stored in an existing checkout. New clones are staged
 before being moved into place; clone failure leaves no initialized home.
 

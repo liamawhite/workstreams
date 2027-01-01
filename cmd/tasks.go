@@ -25,7 +25,7 @@ func (a *application) typesCommand() *cobra.Command {
 		return a.output(cmd, t)
 	}}
 	add.Flags().StringVar(&repository, "repository", "", "home repository clone URL")
-	add.Flags().StringVar(&home, "home", "", "local home repository root")
+	add.Flags().StringVar(&home, "home", "", "home repository root (default ~/workstreams/<type>)")
 	root.AddCommand(add)
 	return root
 }
