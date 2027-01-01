@@ -87,7 +87,11 @@ func TestCLIWorkflowAcrossTypes(t *testing.T) {
 	e := newEnvironment(t)
 	upstream := e.upstream(t)
 	for _, name := range []string{"istio", "personal"} {
-		e.run(t, binary, "types", "add", name, "--repository", upstream, "--home", filepath.Join(e.dir, name+"-home"))
+		args := []string{"types", "add", name, "--repository", upstream}
+		if name == "personal" {
+			args = append(args, "--home", filepath.Join(e.dir, "custom-personal-home"))
+		}
+		e.run(t, binary, args...)
 		e.run(t, binary, "add", "Shared work", "--type", name)
 		output := e.run(t, binary, "feature", "add", "Same feature", "--type", name, "--workstream", "shared-work", "--json")
 		var result struct {
@@ -99,6 +103,14 @@ func TestCLIWorkflowAcrossTypes(t *testing.T) {
 		}
 		if result.Selection.Feature.Key != "same-feature" || result.Selection.Type.Key != name || result.Cwd != result.Selection.Type.Home.Path {
 			t.Fatal("wrong feature selection")
+		}
+		expectedHome := filepath.Join(e.dir, "workstreams", "istio")
+		if name == "personal" {
+			expectedHome = filepath.Join(e.dir, "custom-personal-home")
+		}
+		expectedHome, err := filepath.EvalSymlinks(expectedHome)
+		if err != nil || result.Cwd != expectedHome {
+			t.Fatalf("type %s home: got %q, want %q; %v", name, result.Cwd, expectedHome, err)
 		}
 		e.run(t, binary, "feature", "rename", "same-feature", "Renamed feature", "--type", name, "--workstream", "shared-work")
 		e.run(t, binary, "feature", "archive", "same-feature", "--type", name, "--workstream", "shared-work")

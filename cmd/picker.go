@@ -41,7 +41,7 @@ func (a *application) pickWorkstream(cmd *cobra.Command) error {
 			}
 		}
 		if len(choices) == 0 {
-			return errors.New("configure a type first with types add <name> --repository <url> --home <path>")
+			return errors.New("configure a type first with types add <name> --repository <url> (home defaults to ~/workstreams/<type>)")
 		}
 		choice, err := tui.Pick("Choose type", choices, false)
 		if err != nil || choice.Selected == nil {

@@ -60,6 +60,73 @@ func create(t *testing.T, store *Store, typeKey, workstream, name string) Select
 	return selection
 }
 
+func TestDefaultTypeHomesAndExplicitOverride(t *testing.T) {
+	userHome := t.TempDir()
+	t.Setenv("HOME", userHome)
+	store, upstream := fixture(t)
+	ctx := context.Background()
+	for _, name := range []string{"Go Service", "Istio"} {
+		typeConfig, err := store.AddType(ctx, name, upstream, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectedHome, err := canonicalPath(filepath.Join(userHome, "workstreams", typeConfig.Key))
+		if err != nil || typeConfig.Home.Path != expectedHome {
+			t.Fatalf("default home: got %q, want %q; %v", typeConfig.Home.Path, expectedHome, err)
+		}
+		if _, err := os.Stat(expectedHome); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("registration unexpectedly created the checkout: %v", err)
+		}
+		stored, err := store.Type(typeConfig.Key)
+		if err != nil || stored.Home.Path != expectedHome {
+			t.Fatalf("default home was not persisted: %v", err)
+		}
+	}
+	explicitHome := filepath.Join(t.TempDir(), "custom-home")
+	typeConfig, err := store.AddType(ctx, "Personal", upstream, explicitHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedHome, err := canonicalPath(explicitHome)
+	if err != nil || typeConfig.Home.Path != expectedHome {
+		t.Fatalf("explicit override: got %q, want %q; %v", typeConfig.Home.Path, expectedHome, err)
+	}
+	// A persisted default becomes an ordinary configured path, not a value that
+	// changes when another process runs with a different home directory.
+	original, err := store.Type("istio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", t.TempDir())
+	stored, err := store.Type("istio")
+	if err != nil || stored.Home.Path != original.Home.Path {
+		t.Fatalf("existing home was reinterpreted: %v", err)
+	}
+}
+
+func TestDefaultHomeSetupPreservesOccupiedDirectory(t *testing.T) {
+	userHome := t.TempDir()
+	t.Setenv("HOME", userHome)
+	store, upstream := fixture(t)
+	typeConfig, err := store.AddType(context.Background(), "Istio", upstream, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(typeConfig.Home.Path, 0755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(typeConfig.Home.Path, "legacy-work.txt")
+	if err := os.WriteFile(marker, []byte("unfinished work"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetupHome(context.Background(), "istio"); err == nil {
+		t.Fatal("accepted an occupied default directory without a Git repository")
+	}
+	if content, err := os.ReadFile(marker); err != nil || string(content) != "unfinished work" {
+		t.Fatalf("setup changed existing files: %v", err)
+	}
+}
+
 func TestIndependentTypesAndStableFeatureIdentity(t *testing.T) {
 	store, upstream := fixture(t)
 	ctx := context.Background()
