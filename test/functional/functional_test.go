@@ -120,7 +120,7 @@ func TestCLIWorkflowAcrossTypes(t *testing.T) {
 		e.run(t, binary, "feature", "restore", "same-feature", "--type", name, "--workstream", "shared-work")
 		e.run(t, binary, "feature", "switch", "same-feature", "--type", name, "--workstream", "shared-work")
 	}
-	if output := e.run(t, binary, "--version"); !strings.Contains(output, "1.0.0-dev") {
+	if output := e.run(t, binary, "--version"); !strings.HasPrefix(output, "workstreams version 1.") {
 		t.Fatalf("wrong major version: %s", output)
 	}
 }
