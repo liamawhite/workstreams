@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/liamawhite/workstreams/pkg/workflow"
 	"github.com/spf13/cobra"
 )
 
@@ -65,6 +66,10 @@ func (a *application) taskCommand(action string, feature bool) *cobra.Command {
 	if action == "add" {
 		use = "add <name>"
 	}
+	if action == "switch" && feature {
+		use = "switch <key> [key...]"
+		argc = cobra.MinimumNArgs(1)
+	}
 	if action == "rename" {
 		use += " <display-name>"
 		argc = cobra.ExactArgs(2)
@@ -105,6 +110,21 @@ func (a *application) taskCommand(action string, feature bool) *cobra.Command {
 			}
 			return a.output(cmd, items)
 		case "switch":
+			if feature {
+				selections := []workflow.Selection{selection}
+				for _, key := range args[1:] {
+					requested, err := a.service.Store.Select(selection.Type.Key, workstream, key)
+					if err != nil {
+						return fmt.Errorf("select feature %q: %w", key, err)
+					}
+					selections = append(selections, requested)
+				}
+				opened, err := a.service.OpenFeatures(cmd.Context(), selections)
+				if err != nil {
+					return err
+				}
+				return a.selectedMany(cmd, opened)
+			}
 			if !feature {
 				selection.Feature = nil
 			}
@@ -137,6 +157,9 @@ func (a *application) taskCommand(action string, feature bool) *cobra.Command {
 	}}
 	if action == "switch" {
 		command.Aliases = []string{"sw"}
+		if feature {
+			command.Aliases = append(command.Aliases, "open")
+		}
 	}
 	if action == "list" {
 		command.Flags().BoolVar(&all, "all", false, "include archived tasks")

@@ -85,7 +85,7 @@ func (a *application) pickFeature(cmd *cobra.Command) error {
 	for _, item := range features {
 		items = append(items, tui.Item{Label: item.Feature.Name, Value: item})
 	}
-	result, err := tui.Pick(parent.Workstream.Name+" / Features", items, true)
+	result, err := tui.PickMany(parent.Workstream.Name+" / Features", items, true)
 	if err != nil {
 		return err
 	}
@@ -100,11 +100,16 @@ func (a *application) pickFeature(cmd *cobra.Command) error {
 		}
 		return a.selected(cmd, selection)
 	}
-	if result.Selected == nil {
+	selections := result.Selections
+	if len(selections) == 0 && result.Selected != nil {
+		selections = []workflow.Selection{*result.Selected}
+	}
+	if len(selections) == 0 {
 		return nil
 	}
-	if err := a.service.Open(cmd.Context(), *result.Selected); err != nil {
+	opened, err := a.service.OpenFeatures(cmd.Context(), selections)
+	if err != nil {
 		return err
 	}
-	return a.selected(cmd, *result.Selected)
+	return a.selectedMany(cmd, opened)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/liamawhite/workstreams/pkg/multiplexer"
 )
@@ -120,6 +121,57 @@ func (s *Service) Open(ctx context.Context, selection Selection) error {
 		return fmt.Errorf("task data is saved, but opening the terminal failed; select it again to retry: %w", err)
 	}
 	return nil
+}
+
+// OpenFeatures validates the complete request before opening any terminals.
+// Repeated identities are opened once in request order; the last feature is
+// consequently focused. A terminal failure retains completed opens for retry.
+func (s *Service) OpenFeatures(ctx context.Context, selections []Selection) ([]Selection, error) {
+	if len(selections) == 0 {
+		return nil, errors.New("select at least one feature")
+	}
+	validated := make([]Selection, 0, len(selections))
+	seen := map[string]bool{}
+	for _, requested := range selections {
+		if requested.Workstream == nil || requested.Feature == nil || requested.Feature.ID == "" {
+			return nil, errors.New("each selection must identify a feature within a workstream")
+		}
+		selection, err := s.Store.ByID(requested.Type.Key, requested.Workstream.ID, requested.Feature.ID)
+		if err != nil {
+			return nil, fmt.Errorf("validate feature %q: %w", requested.Feature.Key, err)
+		}
+		if selection.Workstream.Archived || selection.Feature.Archived {
+			return nil, fmt.Errorf("feature %q is archived or belongs to an archived workstream; restore it before opening", selection.Feature.Key)
+		}
+		if len(validated) > 0 {
+			parent := validated[0]
+			if selection.Type.Key != parent.Type.Key || selection.Workstream.ID != parent.Workstream.ID {
+				return nil, errors.New("all features must belong to the same type and workstream")
+			}
+		}
+		if !seen[selection.Feature.ID] {
+			seen[selection.Feature.ID] = true
+			validated = append(validated, selection)
+		}
+	}
+	if err := validateHome(ctx, validated[0].Type); err != nil {
+		return nil, err
+	}
+	opened := make([]Selection, 0, len(validated))
+	for _, selection := range validated {
+		if err := s.Multiplexer.OpenFeature(ctx, terminalFeature(selection)); err != nil {
+			if len(opened) == 0 {
+				return opened, fmt.Errorf("opening feature %q failed; task data is retained, select it again to retry: %w", selection.Feature.Key, err)
+			}
+			names := make([]string, 0, len(opened))
+			for _, completed := range opened {
+				names = append(names, completed.Feature.Key)
+			}
+			return opened, fmt.Errorf("opened features %s, but opening %q failed; completed terminals and task data are retained, select again to retry: %w", strings.Join(names, ", "), selection.Feature.Key, err)
+		}
+		opened = append(opened, selection)
+	}
+	return opened, nil
 }
 
 func (s *Service) Create(ctx context.Context, typeKey, workstream, name string) (Selection, error) {
