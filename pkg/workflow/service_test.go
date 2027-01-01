@@ -164,3 +164,35 @@ func TestArchivedFeaturesDoNotOpenTerminals(t *testing.T) {
 		t.Fatal("workstream selection retains feature context")
 	}
 }
+
+func TestBatchPreflightRejectsCrossParentAndStaleFeatures(t *testing.T) {
+	store, upstream := fixture(t)
+	addType(t, store, upstream, "life")
+	create(t, store, "life", "", "design")
+	create(t, store, "life", "", "finance")
+	first := create(t, store, "life", "design", "garage")
+	stale := create(t, store, "life", "design", "office")
+	otherParent := create(t, store, "life", "finance", "planning")
+	mux := &recordingMultiplexer{}
+	service := &Service{Store: store, Multiplexer: mux}
+	ctx := context.Background()
+	if _, err := service.OpenFeatures(ctx, []Selection{first, otherParent}); err == nil || !strings.Contains(err.Error(), "same type and workstream") {
+		t.Fatalf("cross-workstream batch accepted: %v", err)
+	}
+	archived := true
+	if _, err := store.Update(ctx, "life", "design", "office", "", &archived); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.OpenFeatures(ctx, []Selection{first, stale}); err == nil || !strings.Contains(err.Error(), "archived") {
+		t.Fatalf("batch used stale picker metadata: %v", err)
+	}
+	if _, err := service.OpenFeatures(ctx, nil); err == nil {
+		t.Fatal("accepted empty batch")
+	}
+	if _, err := service.OpenFeatures(ctx, []Selection{first, {Type: first.Type, Workstream: first.Workstream}}); err == nil {
+		t.Fatal("accepted a workstream-only item in a feature batch")
+	}
+	if len(mux.calls) != 0 {
+		t.Fatalf("preflight opened terminals before completing validation: %v", mux.calls)
+	}
+}

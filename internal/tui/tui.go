@@ -17,8 +17,9 @@ type Item struct {
 }
 
 type Result struct {
-	Selected *workflow.Selection
-	Create   bool
+	Selected   *workflow.Selection
+	Selections []workflow.Selection
+	Create     bool
 }
 
 type model struct {
@@ -26,6 +27,8 @@ type model struct {
 	items                           []Item
 	cursor, width, height           int
 	allowCreate, editing, searching bool
+	multiple                        bool
+	marked                          map[int]bool
 	input                           textinput.Model
 	result                          Result
 	name, validation                string
@@ -44,6 +47,34 @@ func newModel(title string, items []Item, allowCreate bool) model {
 	input.CharLimit = 128
 	input.SetWidth(56)
 	return model{title: title, items: items, allowCreate: allowCreate, input: input, width: 80, height: 24}
+}
+
+func newMultiModel(title string, items []Item, allowCreate bool) model {
+	m := newModel(title, items, allowCreate)
+	m.multiple, m.marked = true, make(map[int]bool)
+	return m
+}
+
+func (m *model) toggle(matches []int) {
+	if len(matches) == 0 {
+		return
+	}
+	index := matches[min(m.cursor, len(matches)-1)]
+	if m.marked[index] {
+		delete(m.marked, index)
+	} else {
+		m.marked[index] = true
+	}
+}
+
+func (m model) selections() []workflow.Selection {
+	var selections []workflow.Selection
+	for index, item := range m.items {
+		if m.marked[index] {
+			selections = append(selections, item.Value)
+		}
+	}
+	return selections
 }
 
 func (m model) Init() tea.Cmd {
@@ -98,10 +129,22 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, tea.Quit
 			}
+			if m.multiple {
+				m.result.Selections = m.selections()
+				if len(m.result.Selections) > 0 {
+					if len(m.result.Selections) == 1 {
+						m.result.Selected = &m.result.Selections[0]
+					}
+					return m, tea.Quit
+				}
+			}
 			matches := m.matching()
 			if len(matches) > 0 {
 				selected := m.items[matches[min(m.cursor, len(matches)-1)]].Value
 				m.result.Selected = &selected
+				if m.multiple {
+					m.result.Selections = []workflow.Selection{selected}
+				}
 				return m, tea.Quit
 			}
 			return m, nil
@@ -109,6 +152,11 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if !m.editing {
 			matches := m.matching()
 			switch key.String() {
+			case "tab":
+				if m.multiple {
+					m.toggle(matches)
+					return m, nil
+				}
 			case "down", "ctrl+j":
 				m.cursor = min(m.cursor+1, max(0, len(matches)-1))
 				return m, nil
@@ -135,6 +183,10 @@ func (m model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if !m.searching {
 				switch key.String() {
+				case "space", " ":
+					if m.multiple {
+						m.toggle(matches)
+					}
 				case "q":
 					return m, tea.Quit
 				case "j":
@@ -214,6 +266,9 @@ func (m model) content() string {
 		if len(matches) > m.visibleRows() {
 			count = fmt.Sprintf("%d of %d", m.cursor+1, len(matches))
 		}
+		if m.multiple && len(m.marked) > 0 {
+			count = fmt.Sprintf("%d marked · %s", len(m.marked), count)
+		}
 		lines = append(lines, header(title, count, width))
 		if !m.compact() {
 			if context == "" {
@@ -233,7 +288,11 @@ func (m model) content() string {
 		end := min(len(matches), start+m.visibleRows())
 		for i := start; i < end; i++ {
 			primary, detail := itemText(m.items[matches[i]])
-			lines = append(lines, itemRow(primary, detail, i == m.cursor, width))
+			if m.multiple {
+				lines = append(lines, multiItemRow(primary, detail, i == m.cursor, m.marked[matches[i]], width))
+			} else {
+				lines = append(lines, itemRow(primary, detail, i == m.cursor, width))
+			}
 		}
 		if len(matches) == 0 {
 			empty := "No " + singular(title) + "s yet."
@@ -243,7 +302,14 @@ func (m model) content() string {
 			lines = append(lines, muted.Render(truncate(empty, width)))
 		}
 		if !m.compact() {
-			lines = append(lines, "", muted.Render(truncate("↑↓ / j k move · enter open · / filter", width)))
+			navigation := "↑↓ / j k move · enter open · / filter"
+			if m.multiple {
+				navigation = "↑↓ / j k move · space mark · enter open"
+				if m.searching {
+					navigation = "↑↓ move · tab mark · enter open"
+				}
+			}
+			lines = append(lines, "", muted.Render(truncate(navigation, width)))
 			actions := "esc close"
 			if m.searching {
 				actions = "esc clear filter · ctrl+c close"
@@ -254,11 +320,20 @@ func (m model) content() string {
 					actions = "ctrl+n new " + singular(title) + " · " + "esc clear · ctrl+c close"
 				}
 			}
+			if m.multiple && !m.searching {
+				actions = "/ filter · " + actions
+			}
 			lines = append(lines, muted.Render(truncate(actions, width)))
 		} else {
 			help := "↑↓ move · enter open · esc close"
 			if m.allowCreate {
 				help = "↑↓ · enter open · ctrl+n new · esc"
+			}
+			if m.multiple {
+				help = "space mark · enter open · esc"
+				if m.searching {
+					help = "tab mark · enter open · esc clear"
+				}
 			}
 			lines = append(lines, muted.Render(truncate(help, width)))
 		}
@@ -295,11 +370,24 @@ func itemText(item Item) (string, string) {
 }
 
 func itemRow(primary, detail string, selected bool, width int) string {
+	return renderItemRow(primary, detail, selected, "", width)
+}
+
+func multiItemRow(primary, detail string, selected, marked bool, width int) string {
+	marker := "[ ] "
+	if marked {
+		marker = accent.Render("[x] ")
+	}
+	return renderItemRow(primary, detail, selected, marker, width)
+}
+
+func renderItemRow(primary, detail string, selected bool, marker string, width int) string {
 	prefix := "  "
 	if selected {
 		prefix = accent.Bold(true).Render("› ")
 	}
-	available := max(0, width-2)
+	prefix = truncateStyledPrefix(prefix+marker, width)
+	available := max(0, width-lipgloss.Width(prefix))
 	detail = truncate(detail, max(0, available/3))
 	gap := 0
 	if detail != "" && available >= 20 {
@@ -313,6 +401,13 @@ func itemRow(primary, detail string, selected bool, width int) string {
 	}
 	padding := max(0, available-lipgloss.Width(primary)-lipgloss.Width(detail))
 	return prefix + primary + strings.Repeat(" ", padding) + muted.Render(detail)
+}
+
+func truncateStyledPrefix(prefix string, width int) string {
+	if lipgloss.Width(prefix) > width {
+		return strings.Repeat(" ", max(0, width))
+	}
+	return prefix
 }
 
 func header(title, count string, width int) string {
@@ -371,6 +466,15 @@ func fitHeight(content string, height int) string {
 
 func Pick(title string, items []Item, allowCreate bool) (Result, error) {
 	result, err := tea.NewProgram(newModel(title, items, allowCreate)).Run()
+	if err != nil {
+		return Result{}, err
+	}
+	return result.(model).result, nil
+}
+
+// PickMany allows marking several items; an unmarked Enter selects the cursor.
+func PickMany(title string, items []Item, allowCreate bool) (Result, error) {
+	result, err := tea.NewProgram(newMultiModel(title, items, allowCreate)).Run()
 	if err != nil {
 		return Result{}, err
 	}

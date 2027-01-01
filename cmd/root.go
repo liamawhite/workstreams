@@ -110,6 +110,30 @@ func (a *application) output(cmd *cobra.Command, value any) error {
 
 func (a *application) selected(cmd *cobra.Command, selection workflow.Selection) error {
 	value := handoff(selection)
+	if err := a.writeContext(value); err != nil {
+		return err
+	}
+	return a.output(cmd, value)
+}
+
+func (a *application) selectedMany(cmd *cobra.Command, selections []workflow.Selection) error {
+	if len(selections) == 0 {
+		return errors.New("no features were opened")
+	}
+	if len(selections) == 1 {
+		return a.selected(cmd, selections[0])
+	}
+	value := handoff(selections[len(selections)-1])
+	if err := a.writeContext(value); err != nil {
+		return err
+	}
+	return a.output(cmd, struct {
+		shellContext
+		Opened []workflow.Selection `json:"opened"`
+	}{shellContext: value, Opened: selections})
+}
+
+func (a *application) writeContext(value shellContext) error {
 	if a.contextFile != "" {
 		data, err := json.Marshal(value)
 		if err != nil {
@@ -143,7 +167,7 @@ func (a *application) selected(cmd *cobra.Command, selection workflow.Selection)
 			return err
 		}
 	}
-	return a.output(cmd, value)
+	return nil
 }
 
 func shellEnvironment() map[string]string {

@@ -19,6 +19,18 @@ func fixtureItems() []Item {
 	}
 }
 
+func fixtureFeatures() []Item {
+	var items []Item
+	for _, name := range []string{"office-east", "office-west", "garage"} {
+		items = append(items, Item{Label: name, Value: workflow.Selection{
+			Type:       workflow.Type{Key: "life", Name: "life"},
+			Workstream: &workflow.Record{ID: "design", Name: "Design"},
+			Feature:    &workflow.Record{ID: name, Name: name},
+		}})
+	}
+	return items
+}
+
 func press(m model, key tea.KeyPressMsg) (model, tea.Cmd) {
 	updated, command := m.Update(key)
 	return updated.(model), command
@@ -192,5 +204,104 @@ func TestStructuredRowsShowWorkstreamThenType(t *testing.T) {
 	m = newModel("compression / Features", []Item{{Label: "runtime", Value: workflow.Selection{Feature: &workflow.Record{Name: "runtime"}, Type: workflow.Type{Name: "istio"}}}}, true)
 	if !strings.Contains(m.content(), "Features") || !strings.Contains(m.content(), "compression") || !strings.Contains(m.content(), "runtime") {
 		t.Fatal("feature picker lost its parent context")
+	}
+}
+
+func TestMultiPickerSpaceTogglesAndEnterReturnsListOrder(t *testing.T) {
+	m := newMultiModel("Design / Features", fixtureFeatures(), true)
+	m, _ = press(m, tea.KeyPressMsg{Code: tea.KeyEnd})
+	m, _ = press(m, tea.KeyPressMsg{Code: ' ', Text: " "})
+	m, _ = press(m, tea.KeyPressMsg{Code: tea.KeyHome})
+	m, _ = press(m, tea.KeyPressMsg{Code: ' ', Text: " "})
+	if !m.marked[0] || !m.marked[2] || len(m.marked) != 2 {
+		t.Fatal("Space did not toggle the original feature identities")
+	}
+	view := m.content()
+	if !strings.Contains(view, "2 marked") || strings.Count(view, "[x]") != 2 || !strings.Contains(view, "space mark") {
+		t.Fatal("multi-selection marks, count, or key hints are missing")
+	}
+	m, command := press(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if command == nil || len(m.result.Selections) != 2 || m.result.Selections[0].Feature.ID != "office-east" || m.result.Selections[1].Feature.ID != "garage" {
+		t.Fatal("Enter did not return marked features in deterministic list order")
+	}
+	if m.result.Selected != nil {
+		t.Fatal("a multi-selection should not masquerade as one selected item")
+	}
+}
+
+func TestMultiPickerUnmarkedEnterAndToggleOffKeepSingleSelection(t *testing.T) {
+	m := newMultiModel("Design / Features", fixtureFeatures(), true)
+	m, _ = press(m, tea.KeyPressMsg{Code: tea.KeyDown})
+	m, _ = press(m, tea.KeyPressMsg{Code: ' ', Text: " "})
+	m, _ = press(m, tea.KeyPressMsg{Code: ' ', Text: " "})
+	if len(m.marked) != 0 {
+		t.Fatal("a second Space did not unmark the feature")
+	}
+	m, command := press(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if command == nil || len(m.result.Selections) != 1 || m.result.Selections[0].Feature.ID != "office-west" || m.result.Selected == nil || m.result.Selected.Feature.ID != "office-west" {
+		t.Fatal("unmarked Enter did not preserve focused single selection")
+	}
+}
+
+func TestMultiPickerMarksSurviveFilteringAndResize(t *testing.T) {
+	m := newMultiModel("Design / Features", fixtureFeatures(), true)
+	m, _ = press(m, tea.KeyPressMsg{Code: ' ', Text: " "})
+	m, _ = press(m, tea.KeyPressMsg{Code: '/', Text: "/"})
+	m, _ = press(m, tea.KeyPressMsg{Code: 'g', Text: "garage"})
+	m, _ = press(m, tea.KeyPressMsg{Code: tea.KeyTab})
+	m, _ = press(m, tea.KeyPressMsg{Code: ' ', Text: " "})
+	if m.input.Value() != "garage " || !m.marked[0] || !m.marked[2] || len(m.marked) != 2 {
+		t.Fatal("filter text or filtered toggling changed marked feature identities")
+	}
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 40, Height: 12})
+	m = updated.(model)
+	m.input.SetValue("no results")
+	m, command := press(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if command == nil || len(m.result.Selections) != 2 || m.result.Selections[0].Feature.ID != "office-east" || m.result.Selections[1].Feature.ID != "garage" {
+		t.Fatal("hidden marked features were lost after filtering or resize")
+	}
+}
+
+func TestMultiPickerCancellationAndCreateDoNotOpenMarkedFeatures(t *testing.T) {
+	for _, key := range []tea.KeyPressMsg{{Code: tea.KeyEscape}, {Code: 'c', Mod: tea.ModCtrl}, {Code: 'n', Mod: tea.ModCtrl}} {
+		m := newMultiModel("Design / Features", fixtureFeatures(), true)
+		m, _ = press(m, tea.KeyPressMsg{Code: ' ', Text: " "})
+		m, command := press(m, key)
+		if command == nil || len(m.result.Selections) != 0 || m.result.Selected != nil {
+			t.Fatalf("%s submitted marked features", key.String())
+		}
+		if m.result.Create != (key.Mod == tea.ModCtrl && key.Code == 'n') {
+			t.Fatalf("%s changed create semantics", key.String())
+		}
+	}
+	m := newMultiModel("Design / Features", fixtureFeatures(), true)
+	m, _ = press(m, tea.KeyPressMsg{Code: ' ', Text: " "})
+	m, _ = press(m, tea.KeyPressMsg{Code: '/', Text: "/"})
+	m, command := press(m, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if command != nil || m.searching || !m.marked[0] {
+		t.Fatal("clearing the filter should retain marks without submitting")
+	}
+}
+
+func TestSinglePickerDoesNotEnableMultiSelection(t *testing.T) {
+	m := newModel("Workstreams", fixtureItems(), true)
+	m, _ = press(m, tea.KeyPressMsg{Code: ' ', Text: " "})
+	m, _ = press(m, tea.KeyPressMsg{Code: tea.KeyTab})
+	m, _ = press(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.multiple || len(m.marked) != 0 || len(m.result.Selections) != 0 || m.result.Selected == nil {
+		t.Fatal("ordinary picker unexpectedly enabled batch selection")
+	}
+}
+
+func TestMultiPickerLayoutFitsTerminal(t *testing.T) {
+	for _, size := range []tea.WindowSizeMsg{{Width: 3, Height: 3}, {Width: 20, Height: 6}, {Width: 40, Height: 12}, {Width: 44, Height: 16}, {Width: 80, Height: 24}} {
+		m := newMultiModel("Design / Features", fixtureFeatures(), true)
+		m, _ = press(m, tea.KeyPressMsg{Code: ' ', Text: " "})
+		updated, _ := m.Update(size)
+		m = updated.(model)
+		content := m.content()
+		if lipgloss.Width(content) > size.Width || lipgloss.Height(content) > size.Height {
+			t.Fatalf("multi-selection layout exceeds %dx%d:\n%s", size.Width, size.Height, content)
+		}
 	}
 }

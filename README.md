@@ -57,6 +57,7 @@ workstreams add gateway-improvements --type istio
 workstreams feature add connection-draining
 workstreams feature add certificate-reload
 workstreams feature switch connection-draining
+workstreams feature open connection-draining certificate-reload
 workstreams feature list
 ```
 
@@ -65,6 +66,16 @@ current workstream's feature picker. Use arrows or `j`/`k` to navigate, Enter to
 open, `/` to filter, and `a` or Ctrl+N to create. Escape clears a filter before
 closing the picker; Ctrl+C closes from any state. During filtering, Ctrl+N creates
 while ordinary letters remain search text.
+
+In the feature picker, Space toggles a feature and Enter opens the selected set.
+With nothing selected, Enter opens the highlighted feature. Workstream and type
+pickers remain single-selection.
+
+`feature switch` and its `feature open` alias accept multiple keys from the same
+workstream. Features open in the supplied order, with duplicates ignored; the
+last distinct feature becomes active and supplies the shell context. All selected
+features are validated before opening any tabs. If terminal opening fails midway,
+the CLI reports what opened and retains those tabs for a retry.
 
 Without shell integration, supply explicit selectors:
 
