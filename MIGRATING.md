@@ -3,16 +3,33 @@
 v1 replaces per-workstream clones and type hooks with one home repository per
 type, workstreams inside that home, and independent features within a workstream.
 The installed v0 CLI, existing directories, and running terminals are unchanged
-until you explicitly replace them. The first development release is
-`v1.0.0-dev1`; publish the final implementation as `v1.0.0`.
+until you explicitly replace them. The latest published prerelease is
+`v1.0.0-dev2`; the Herdr adapter requires a build from this source checkout until
+the next release includes it. The final release will be `v1.0.0`.
 
 ## First setup
 
-Keep a separate configuration directory during the pilot so the v0 CLI can keep
-using its existing configuration. For example:
+Keep using `~/.workstreams` as the configuration directory. Back it up before
+replacing the v0 binary and shell wrapper, then convert each existing type's
+`types/<key>/config.yaml` to schema 2. Do not run v0 against the converted data.
+For example, an existing Istio type becomes:
+
+```yaml
+schema_version: 2
+key: istio
+name: istio
+home:
+  repository: git@github.com:liamawhite/istio-development.git
+  path: ~/workstreams/istio
+```
+
+Remove legacy hook fields from type configurations; v1 does not run those hooks.
+Every configured type needs its own home repository and checkout path. Preserve
+the old configuration in the backup rather than leaving incompatible records in
+the active `types/` directory. For a new installation or a new type, register it
+with the CLI instead:
 
 ```sh
-export WORKSTREAMS_CONFIG_DIR="$HOME/.config/workstreams-v1"
 workstreams types add istio \
   --repository git@github.com:liamawhite/istio-development.git
 workstreams home setup --type istio
@@ -52,12 +69,15 @@ workstreams context --type istio --workstream gateway-improvements --feature con
 ```
 
 Without arguments, `workstreams` opens a global picker. `workstreams feature`
-opens a picker for the active workstream. Both support creation with `a` and
-cancellation with Escape. Names derive immutable lowercase directory keys;
+opens a picker for the active workstream. Use arrows or `j`/`k` to move, `/` to
+filter, Enter to open, and `a` or Ctrl+N to create. Ctrl+N also creates while
+filtering. Escape clears the filter before closing; Ctrl+C closes immediately.
+Names derive immutable lowercase directory keys;
 rename only changes the display name. Metadata uses schema 2 and stable UUIDs.
 Identical workstream/feature keys in different types are independent.
 
-The CLI creates directories and metadata only. Root instructions, `.repos/`, source
+The CLI creates task directories and metadata and opens the selected terminal
+surface when a multiplexer is enabled. Root instructions, `.repos/`, source
 repository remotes, feature worktrees, and development setup belong to the home
 repository. It never generates instructions, clones source dependencies, or
 launches/prompts agents. Start agents manually at the home root.
@@ -92,11 +112,36 @@ terminal's CLI or socket. It supports current identity, opening/focusing a
 workstream or feature, and renaming their terminal surfaces. Operations use stable
 domain IDs rather than terminal IDs or display labels.
 
-This first implementation uses `multiplexer.None` for ordinary-shell operation.
-Tests inject recording mocks. The Herdr adapter, backend selection, terminal
-bindings, and keyboard shortcuts are a subsequent implementation step. The CLI
-and domain do not inspect `HERDR_*` variables. Nothing in the interface launches
-an agent. Archive is a data operation and does not kill terminal processes.
+`--multiplexer auto` selects the direct-socket Herdr adapter inside a Herdr-managed
+terminal and `multiplexer.None` outside it. Use `--multiplexer none` to bypass
+terminal operations or `--multiplexer herdr` to require Herdr explicitly. Backend
+discovery and connection variables are contained in the composition layer;
+command handlers and the domain do not inspect `HERDR_*` variables. Tests inject
+recording mocks or isolated socket servers. Nothing in the interface launches an
+agent. Archive is a data operation and does not kill terminal processes.
+
+The adapter owns workspace/tab creation, focusing, and renaming. Every new shell
+starts at the home root with explicit context. A new workstream has an `Overview`
+tab without a feature; feature selection opens its named tab. The shell wrapper
+remains necessary for changing the calling shell's directory and environment.
+Popup bindings can call `workstreams --multiplexer herdr` and
+`workstreams --multiplexer herdr feature`; a separate shell bridge no longer
+needs to create or focus terminal surfaces. Sidebar styling and
+optional display metadata synchronization remain independent Herdr configuration.
+
+Local bindings live in `<config-dir>/multiplexers/herdr/` and associate stable task
+IDs with a socket endpoint and verified terminal surfaces. Include these files in
+local configuration backups; they are not shared task metadata. Display labels
+are never sufficient to adopt an existing workspace or tab. Old shell-bridge
+spaces have no adapter bindings and are left untouched; first use creates a new
+managed surface. Do not retire the old space until its running work is accounted
+for. If local bindings are lost, the adapter does not guess from a matching name.
+
+A failed create response may mean Herdr created the surface before the connection
+failed. The adapter retains pending operation state and reports this uncertainty
+instead of automatically creating a duplicate. Keep the task metadata and inspect
+the session before attempting recovery; do not delete state merely to bypass the
+error.
 
 ## Retaining and migrating existing work
 

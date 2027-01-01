@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/liamawhite/workstreams/internal/backend"
 	"github.com/liamawhite/workstreams/pkg/multiplexer"
 	"github.com/liamawhite/workstreams/pkg/workflow"
 	"github.com/spf13/cobra"
@@ -19,11 +20,9 @@ var Commit = "none"
 var BuildTime = "unknown"
 
 // NewCommand is the composition boundary: handlers never inspect backend socket
-// paths, terminal IDs, or backend-specific environment variables.
+// paths, terminal IDs, or backend-specific environment variables. A nil backend
+// selects the configured implementation after flags and the store are resolved.
 func NewCommand(store *workflow.Store, mux multiplexer.Multiplexer) *cobra.Command {
-	if mux == nil {
-		mux = multiplexer.None{}
-	}
 	a := &application{service: &workflow.Service{Store: store, Multiplexer: mux}}
 	root := &cobra.Command{
 		Use: "workstreams", Short: "Manage home repositories, workstreams, and features",
@@ -35,7 +34,16 @@ func NewCommand(store *workflow.Store, mux multiplexer.Multiplexer) *cobra.Comma
 			if a.service.Store == nil {
 				var err error
 				a.service.Store, err = workflow.NewStore(a.configDir)
-				return err
+				if err != nil {
+					return err
+				}
+			}
+			if mux == nil {
+				var err error
+				a.service.Multiplexer, err = backend.Select(a.backend, a.service.Store.ConfigDir, os.Getenv)
+				if err != nil {
+					return err
+				}
 			}
 			return nil
 		},
@@ -43,6 +51,7 @@ func NewCommand(store *workflow.Store, mux multiplexer.Multiplexer) *cobra.Comma
 		RunE: func(cmd *cobra.Command, args []string) error { return a.pickWorkstream(cmd) },
 	}
 	root.PersistentFlags().StringVar(&a.configDir, "config-dir", os.Getenv("WORKSTREAMS_CONFIG_DIR"), "configuration directory (default ~/.workstreams)")
+	root.PersistentFlags().StringVar(&a.backend, "multiplexer", "auto", "terminal backend: auto, none, or herdr")
 	root.PersistentFlags().StringVar(&a.selectors.Type, "type", "", "type key")
 	root.PersistentFlags().StringVar(&a.selectors.Workstream, "workstream", "", "workstream key within the selected type")
 	root.PersistentFlags().StringVar(&a.selectors.Feature, "feature", "", "feature key within the selected workstream")
@@ -74,10 +83,10 @@ func NewCommand(store *workflow.Store, mux multiplexer.Multiplexer) *cobra.Comma
 }
 
 type application struct {
-	service                               *workflow.Service
-	selectors                             workflow.Selectors
-	configDir, contextFile, contextFormat string
-	json                                  bool
+	service                                        *workflow.Service
+	selectors                                      workflow.Selectors
+	configDir, contextFile, contextFormat, backend string
+	json                                           bool
 }
 
 type shellContext struct {
@@ -150,7 +159,7 @@ func (a *application) resolve(cmd *cobra.Command) (workflow.Selection, error) {
 }
 
 func Execute() {
-	if err := NewCommand(nil, multiplexer.None{}).Execute(); err != nil {
+	if err := NewCommand(nil, nil).Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

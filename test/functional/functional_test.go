@@ -50,7 +50,7 @@ func newEnvironment(t *testing.T) environment {
 	env := []string{}
 	for _, entry := range os.Environ() {
 		key := strings.SplitN(entry, "=", 2)[0]
-		if key == "HOME" || key == "PATH" || strings.HasPrefix(key, "WORKSTREAM") || strings.HasPrefix(key, "GIT_") {
+		if key == "HOME" || key == "PATH" || strings.HasPrefix(key, "WORKSTREAM") || strings.HasPrefix(key, "GIT_") || strings.HasPrefix(key, "HERDR_") {
 			continue
 		}
 		env = append(env, entry)
