@@ -1,4 +1,4 @@
-VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
+VERSION    ?= 1.0.0-dev1
 COMMIT     ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "none")
 BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 MODULE     := github.com/liamawhite/workstreams
@@ -20,7 +20,7 @@ install: ## Install the binary to $GOPATH/bin
 test: test-unit test-functional ## Run all tests
 
 test-unit: ## Run unit tests
-	go test ./pkg/...
+	go test ./pkg/... ./cmd/... ./internal/...
 
 test-functional: ## Run functional tests
 	go test -tags integration ./test/...

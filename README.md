@@ -1,129 +1,123 @@
 # workstreams
 
-A lightweight CLI for switching between project workstreams. Run `workstreams` to pick where you want to be; the shell lands you there automatically.
+Manage independent features inside workstreams, with one home repository per type.
+Every selected shell starts at the home root with explicit task context. Home
+repositories own agent instructions, shared Git storage, and feature worktrees.
+
+**v1 is a breaking change.** Read [MIGRATING.md](MIGRATING.md) before replacing a
+v0 binary or shell wrapper. The first development release is `v1.0.0-dev1`.
 
 ## Installation
 
-Download the latest binary for your platform from the [releases page](https://github.com/liamawhite/workstreams/releases), then put it somewhere on your `$PATH`.
+Download the archive for your platform from the [releases page](https://github.com/liamawhite/workstreams/releases)
+and put the binary on your `PATH`. Each archive includes `workstreams.sh` and
+`MIGRATING.md`.
 
-Or install from source:
+Or install this development release from source:
 
 ```sh
-go install github.com/liamawhite/workstreams@latest
+go install github.com/liamawhite/workstreams@v1.0.0-dev1
 ```
 
-### Shell integration
-
-The CLI needs a shell wrapper to change your working directory. Add this to your `.bashrc` or `.zshrc`:
+Source the matching shell wrapper in bash or zsh:
 
 ```sh
 source /path/to/workstreams.sh
 ```
 
-`workstreams.sh` is included in the release archive and in the repo root.
+It changes to the selected home root and exports the task context. The wrapper
+reads NUL-delimited fields from the Go CLI without Python, jq, or `eval`.
 
-## Getting started
+## Types and home repositories
 
-Every workstream is a directory under `~/workstreams/<name>`. Creating one drops you straight into it:
-
-```sh
-workstreams add "my project"
-# Created workstream "my project"
-# → now in ~/workstreams/my-project
-```
-
-To jump between workstreams, run `workstreams` with no arguments to open the interactive picker, or switch by name directly:
+Each type has an independent home repository and local checkout. During migration,
+use a separate configuration directory so v0 can continue using its old data:
 
 ```sh
-workstreams switch my-project   # or: workstreams sw my-project
-# → now in ~/workstreams/my-project
+export WORKSTREAMS_CONFIG_DIR="$HOME/.config/workstreams-v1"
+workstreams types add istio \
+  --repository git@github.com:liamawhite/istio-development.git \
+  --home "$HOME/github.com/liamawhite/istio-development"
+workstreams home setup --type istio
+workstreams types list
 ```
 
-When you're done with a workstream:
+Setup clones a missing home once or validates its existing Git root and origin.
+It does not reset existing work, change remotes, or run old type hooks. Add other
+types with their own repository URLs and distinct home paths. Configuration lives
+in `types/<key>/config.yaml` within the selected configuration directory.
+
+## Workstreams and features
 
 ```sh
-workstreams remove my-project   # or: workstreams rm my-project
+workstreams add gateway-improvements --type istio
+workstreams feature add connection-draining
+workstreams feature add certificate-reload
+workstreams feature switch connection-draining
+workstreams feature list
 ```
 
-If you were inside the removed workstream, you're moved back to `~/workstreams` automatically.
+Run `workstreams` to open the workstream picker, or `workstreams feature` for the
+current workstream's feature picker. Use `j`/`k` to navigate, Enter to select,
+`a` to create, and Escape to cancel.
 
-## Types
-
-Types are reusable templates that run setup and load hooks whenever you create or switch to a workstream of that type. Useful for cloning repos, activating virtual environments, setting up tmux sessions, etc.
-
-### Creating a type
+Without shell integration, supply explicit selectors:
 
 ```sh
-workstreams types add go-service
-# Created type "go-service" at ~/.workstreams/types/go-service
+workstreams feature switch connection-draining \
+  --type istio --workstream gateway-improvements
 ```
 
-This creates a directory at `~/.workstreams/types/go-service/` where you add hook scripts.
-
-### Hooks
-
-| File | When it runs | Behaviour |
-|------|-------------|-----------|
-| `onInit.sh` | Once, when the workstream is created | Runs synchronously — output streams to the terminal |
-| `onInitAsync.sh` | Once, after `onInit.sh` completes | Runs detached — output goes to `.async-init.log` in the workstream dir |
-| `onLoad.sh` | Every time you switch to the workstream | Runs synchronously before the directory change |
-
-All hooks receive these environment variables:
-
-```
-WORKSTREAM_DIR   — absolute path to the workstream directory
-WORKSTREAM_NAME  — display name (e.g. "my project")
-WORKSTREAM_TYPE  — type name (e.g. "go-service")
-```
-
-### Example: a `go-service` type
-
-**`~/.workstreams/types/go-service/onInit.sh`**
-```sh
-#!/usr/bin/env bash
-gh repo clone "my-org/${WORKSTREAM_NAME}" "$WORKSTREAM_DIR/repo"
-```
-
-**`~/.workstreams/types/go-service/onLoad.sh`**
-```sh
-#!/usr/bin/env bash
-cd "$WORKSTREAM_DIR/repo"
-```
-
-Then create workstreams from that type:
+Workstream keys are unique within their type; feature keys are unique within
+their workstream. The same keys can exist independently across different types.
+Display names can change without moving directories or changing stable IDs:
 
 ```sh
-workstreams add "payments service" --type go-service
+workstreams feature rename connection-draining 'Connection draining'
+workstreams feature archive certificate-reload
+workstreams feature list --all
+workstreams feature restore certificate-reload
 ```
 
-## Scripting and shell prompts
-
-`workstreams current` prints the display name of the workstream you're currently in:
-
-```sh
-workstreams current
-# my project
-```
-
-Returns an error if you're not inside any workstream. Handy for shell prompts or scripts that need to know context:
-
-```sh
-# zsh prompt snippet
-PS1='$(workstreams current 2>/dev/null) $ '
-```
+Archiving retains all files and worktrees. Recursive removal is unavailable;
+worktree-aware cleanup belongs to the home repository's tooling.
 
 ## Directory layout
 
+```text
+istio-development/
+  AGENTS.md
+  CLAUDE.md
+  .repos/                         # shared Git storage, owned by home tooling
+  workstreams/
+    gateway-improvements/
+      .workstream.yaml
+      features/
+        connection-draining/
+          .feature.yaml
+          istio/                  # worktree, created by home tooling
+        certificate-reload/
+          .feature.yaml
+          istio/
+          envoy/
 ```
-~/workstreams/
-  my-project/
-    config.yaml       ← name and type for this workstream
-    ...               ← your files
 
-~/.workstreams/
-  types/
-    go-service/
-      onInit.sh
-      onInitAsync.sh
-      onLoad.sh
+Workstreams creates task directories and metadata. The home repo's instructions
+and helpers create shared source repositories and independent feature worktrees.
+Agents are started manually at the home root and inherit the selected task context.
+
+## Scripting and shell prompts
+
+```sh
+workstreams current               # active workstream's display name
+workstreams context --json        # complete identity, paths, and environment
 ```
+
+Because every shell can share the home root, identity comes from explicit
+selectors, an injected multiplexer backend, or validated shell context rather than
+from the current directory alone. Selecting a workstream clears stale feature
+variables. Run `workstreams --help` for all commands and flags.
+
+Terminal operations use a backend-neutral `Multiplexer` interface. This release
+includes ordinary-shell behavior and test mocks; the Herdr adapter and keyboard
+integration follow separately. Workstreams never launches or prompts an agent.

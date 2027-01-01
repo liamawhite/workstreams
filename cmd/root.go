@@ -1,84 +1,157 @@
 package cmd
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
+	"path/filepath"
+	"sort"
 
-	typecmd "github.com/liamawhite/workstreams/cmd/types"
-	"github.com/liamawhite/workstreams/internal/tui"
-	"github.com/liamawhite/workstreams/pkg/types"
-	workstreams "github.com/liamawhite/workstreams/pkg/workstreams"
+	"github.com/liamawhite/workstreams/pkg/multiplexer"
+	"github.com/liamawhite/workstreams/pkg/workflow"
 	"github.com/spf13/cobra"
 )
 
-var Version = "dev"
+var Version = "1.0.0-dev1"
 var Commit = "none"
 var BuildTime = "unknown"
 
-var rootCmd = &cobra.Command{
-	Use:           "workstreams",
-	Short:         "workstreams is a CLI tool",
-	SilenceUsage:  true,
-	SilenceErrors: true,
-	Version:       Version,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		result, err := tui.Run()
-		if err != nil {
-			return err
-		}
-
-		// User confirmed creation: clear screen then stream onInit.sh to terminal.
-		if result.CreateName != "" {
-			fmt.Print("\033[H\033[2J")
-			if _, err := workstreams.Create(result.CreateName, result.CreateType); err != nil {
+// NewCommand is the composition boundary: handlers never inspect backend socket
+// paths, terminal IDs, or backend-specific environment variables.
+func NewCommand(store *workflow.Store, mux multiplexer.Multiplexer) *cobra.Command {
+	if mux == nil {
+		mux = multiplexer.None{}
+	}
+	a := &application{service: &workflow.Service{Store: store, Multiplexer: mux}}
+	root := &cobra.Command{
+		Use: "workstreams", Short: "Manage home repositories, workstreams, and features",
+		SilenceUsage: true, SilenceErrors: true, Version: Version,
+		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			if a.contextFormat != "json" && a.contextFormat != "nul" {
+				return errors.New("--context-format must be json or nul")
+			}
+			if a.service.Store == nil {
+				var err error
+				a.service.Store, err = workflow.NewStore(a.configDir)
 				return err
 			}
-			result.Selected = workstreams.ToDirName(result.CreateName)
-		}
-
-		if result.Selected == "" {
 			return nil
-		}
+		},
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error { return a.pickWorkstream(cmd) },
+	}
+	root.PersistentFlags().StringVar(&a.configDir, "config-dir", os.Getenv("WORKSTREAMS_CONFIG_DIR"), "configuration directory (default ~/.workstreams)")
+	root.PersistentFlags().StringVar(&a.selectors.Type, "type", "", "type key")
+	root.PersistentFlags().StringVar(&a.selectors.Workstream, "workstream", "", "workstream key within the selected type")
+	root.PersistentFlags().StringVar(&a.selectors.Feature, "feature", "", "feature key within the selected workstream")
+	root.PersistentFlags().BoolVar(&a.json, "json", false, "print compact machine-readable JSON")
+	root.PersistentFlags().StringVar(&a.contextFile, "context-file", "", "write structured shell context after successful selection")
+	root.PersistentFlags().StringVar(&a.contextFormat, "context-format", "json", "shell context file format: json or nul")
+	root.AddCommand(a.typesCommand(), a.homeCommand(), a.featureCommand())
+	root.AddCommand(a.currentCommand())
+	for _, action := range []string{"add", "switch", "list", "rename", "archive", "restore"} {
+		root.AddCommand(a.taskCommand(action, false))
+	}
+	root.AddCommand(&cobra.Command{Use: "context", Short: "Resolve the active task identity", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			selection, err := a.resolve(cmd)
+			if err != nil {
+				return err
+			}
+			return a.output(cmd, handoff(selection))
+		}})
+	root.AddCommand(&cobra.Command{Use: "version", Short: "Print build information", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.output(cmd, map[string]string{"version": Version, "commit": Commit, "build_time": BuildTime})
+		}})
+	root.AddCommand(&cobra.Command{Use: "remove <key>", Aliases: []string{"rm"}, Short: "Explain v1 archival behavior", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return errors.New("v1 does not recursively delete workstreams; use archive to retain worktrees and unfinished work")
+		}})
+	return root
+}
 
-		dir, err := workstreams.WorkstreamDir(result.Selected)
+type application struct {
+	service                               *workflow.Service
+	selectors                             workflow.Selectors
+	configDir, contextFile, contextFormat string
+	json                                  bool
+}
+
+type shellContext struct {
+	SchemaVersion int                `json:"schema_version"`
+	Cwd           string             `json:"cwd"`
+	Env           map[string]string  `json:"env"`
+	Selection     workflow.Selection `json:"selection"`
+}
+
+func handoff(selection workflow.Selection) shellContext {
+	return shellContext{SchemaVersion: 1, Cwd: selection.Type.Home.Path, Env: selection.Environment(), Selection: selection}
+}
+
+func (a *application) output(cmd *cobra.Command, value any) error {
+	encoder := json.NewEncoder(cmd.OutOrStdout())
+	if !a.json {
+		encoder.SetIndent("", "  ")
+	}
+	return encoder.Encode(value)
+}
+
+func (a *application) selected(cmd *cobra.Command, selection workflow.Selection) error {
+	value := handoff(selection)
+	if a.contextFile != "" {
+		data, err := json.Marshal(value)
 		if err != nil {
 			return err
 		}
-		cfg, err := workstreams.ReadConfig(result.Selected)
-		if err == nil && cfg.Type != "" {
-			script := types.OnLoadScript(cfg.Type)
-			if _, statErr := os.Stat(script); statErr == nil {
-				c := exec.Command("bash", script)
-				c.Dir = dir
-				c.Env = append(os.Environ(),
-					"WORKSTREAM_DIR="+dir,
-					"WORKSTREAM_NAME="+cfg.Name,
-					"WORKSTREAM_TYPE="+cfg.Type,
-				)
-				c.Stdout = os.Stdout
-				c.Stderr = os.Stderr
-				c.Run() //nolint:errcheck
+		if a.contextFormat == "nul" {
+			var fields bytes.Buffer
+			fmt.Fprintf(&fields, "__cwd\x00%s\x00", value.Cwd)
+			keys := make([]string, 0, len(value.Env))
+			for key := range value.Env {
+				keys = append(keys, key)
 			}
+			sort.Strings(keys)
+			for _, key := range keys {
+				fmt.Fprintf(&fields, "%s\x00%s\x00", key, value.Env[key])
+			}
+			data = fields.Bytes()
 		}
-		fmt.Fprintf(os.Stderr, "WS_CHDIR:%s\n", dir)
-		return nil
-	},
+		file, err := os.CreateTemp(filepath.Dir(a.contextFile), ".context-*")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = file.Close(); _ = os.Remove(file.Name()) }()
+		if _, err := file.Write(data); err != nil {
+			return err
+		}
+		if err := file.Close(); err != nil {
+			return err
+		}
+		if err := os.Rename(file.Name(), a.contextFile); err != nil {
+			return err
+		}
+	}
+	return a.output(cmd, value)
+}
+
+func shellEnvironment() map[string]string {
+	env := map[string]string{}
+	for _, key := range []string{"WORKSTREAM_TYPE", "WORKSTREAM_HOME", "WORKSTREAM_ID", "WORKSTREAM_KEY", "WORKSTREAM_FEATURE_ID", "WORKSTREAM_FEATURE_KEY"} {
+		env[key] = os.Getenv(key)
+	}
+	return env
+}
+
+func (a *application) resolve(cmd *cobra.Command) (workflow.Selection, error) {
+	return a.service.Resolve(cmd.Context(), a.selectors, shellEnvironment())
 }
 
 func Execute() {
-	if err := rootCmd.Execute(); err != nil {
+	if err := NewCommand(nil, multiplexer.None{}).Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-}
-
-func init() {
-	rootCmd.PersistentFlags().BoolP("verbose", "v", false, "enable verbose output")
-	rootCmd.AddCommand(versionCmd)
-	rootCmd.AddCommand(currentCmd)
-	rootCmd.AddCommand(addCmd)
-	rootCmd.AddCommand(switchCmd)
-	rootCmd.AddCommand(removeCmd)
-	rootCmd.AddCommand(typecmd.Cmd)
 }

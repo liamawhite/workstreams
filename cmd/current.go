@@ -1,26 +1,28 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
-	"os"
 
-	workstreams "github.com/liamawhite/workstreams/pkg/workstreams"
 	"github.com/spf13/cobra"
 )
 
-var currentCmd = &cobra.Command{
-	Use:   "current",
-	Short: "Print the name of the workstream for the current directory",
-	RunE: func(cmd *cobra.Command, args []string) error {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return fmt.Errorf("getting current directory: %w", err)
-		}
-		cfg, err := workstreams.ForDir(cwd)
-		if err != nil {
+func (a *application) currentCommand() *cobra.Command {
+	return &cobra.Command{
+		Use: "current", Short: "Print the active workstream's display name", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			selection, err := a.resolve(cmd)
+			if err != nil {
+				return err
+			}
+			if selection.Workstream == nil {
+				return errors.New("select a workstream first")
+			}
+			if a.json {
+				return a.output(cmd, handoff(selection))
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), selection.Workstream.Name)
 			return err
-		}
-		fmt.Println(cfg.Name)
-		return nil
-	},
+		},
+	}
 }
