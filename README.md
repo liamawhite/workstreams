@@ -166,6 +166,11 @@ IDs. Workspace and tab labels are presentation, not identity. Renaming a task
 updates its managed surface without moving directories. Closed surfaces are
 recreated when reopened; unrelated spaces with matching labels are never adopted.
 Keep the binding state when moving an existing configuration.
+Bindings use Herdr's workspace and tab IDs, which survive session restoration;
+display metadata is not required for identity. Reuse requires a surviving bound
+tab in the saved workspace. When replacing a session entirely instead of
+restoring it, remove that socket's binding file so reused IDs are not mistaken
+for the old session.
 
 Spaces created by the earlier shell bridge have no adapter bindings. The first
 adapter-managed selection creates a new surface rather than silently claiming an

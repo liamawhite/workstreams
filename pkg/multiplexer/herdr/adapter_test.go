@@ -408,24 +408,83 @@ func TestAdapterRenameNeverCreatesTerminals(t *testing.T) {
 	}
 }
 
-func TestAdapterRefusesReusedWorkspaceID(t *testing.T) {
-	s, dir, feature := adapterFixture(t)
-	a := testAdapter(t, s, dir, "")
-	ctx := context.Background()
-	if err := a.OpenFeature(ctx, feature); err != nil {
-		t.Fatal(err)
+func TestAdapterRefusesWorkspaceWithoutBoundTabs(t *testing.T) {
+	for _, change := range []string{"closed", "moved"} {
+		t.Run(change, func(t *testing.T) {
+			s, dir, feature := adapterFixture(t)
+			ctx := context.Background()
+			if err := testAdapter(t, s, dir, "").OpenFeature(ctx, feature); err != nil {
+				t.Fatal(err)
+			}
+			s.mu.Lock()
+			for id, tab := range s.tabs {
+				if change == "closed" {
+					delete(s.tabs, id)
+				} else {
+					tab.WorkspaceID = "unrelated"
+					s.tabs[id] = tab
+				}
+			}
+			s.mu.Unlock()
+			err := testAdapter(t, s, dir, "").OpenFeature(ctx, feature)
+			if err == nil || !strings.Contains(err.Error(), "no surviving bound tabs") {
+				t.Fatalf("expected refusal without bound tabs, got %v", err)
+			}
+			if s.count("workspace.create") != 1 || s.count("tab.create") != 1 {
+				t.Fatal("invalid binding created more terminals")
+			}
+		})
 	}
-	workspaceID := s.lastCall("workspace.focus").Params["workspace_id"].(string)
-	s.mu.Lock()
-	workspace := s.workspaces[workspaceID]
-	workspace.Tokens[bindingToken] = "different-session"
-	s.workspaces[workspaceID] = workspace
-	s.mu.Unlock()
-	if err := testAdapter(t, s, dir, "").OpenFeature(ctx, feature); err == nil || !strings.Contains(err.Error(), "identity changed") {
-		t.Fatalf("expected refusal after ID reuse, got %v", err)
-	}
-	if s.count("workspace.create") != 1 || s.count("tab.create") != 1 {
-		t.Fatal("ID reuse created more terminals")
+}
+
+func TestAdapterRestoredSessionIgnoresDisplayMetadata(t *testing.T) {
+	for _, overviewClosed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("overviewClosed=%t", overviewClosed), func(t *testing.T) {
+			s, dir, feature := adapterFixture(t)
+			ctx := context.Background()
+			if err := testAdapter(t, s, dir, "").OpenFeature(ctx, feature); err != nil {
+				t.Fatal(err)
+			}
+			s.mu.Lock()
+			caller := s.focusedPane
+			for id, workspace := range s.workspaces {
+				workspace.Tokens = map[string]string{}
+				workspace.Label = "renamed by user"
+				s.workspaces[id] = workspace
+			}
+			for id, tab := range s.tabs {
+				if overviewClosed && tab.Label == "Overview" {
+					delete(s.tabs, id)
+				}
+			}
+			s.mu.Unlock()
+			// A fresh CLI process must resolve context before the picker can run.
+			a := testAdapter(t, s, dir, caller)
+			identity, err := a.Current(ctx)
+			if err != nil || identity.Type != feature.Workstream.Type || identity.WorkstreamID != feature.Workstream.WorkstreamID || identity.FeatureID != feature.ID {
+				t.Fatalf("restored context = %+v, error = %v", identity, err)
+			}
+			if err := a.OpenWorkstream(ctx, feature.Workstream); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.OpenFeature(ctx, feature); err != nil {
+				t.Fatal(err)
+			}
+			feature.Name = "renamed feature"
+			if err := a.RenameFeature(ctx, feature); err != nil {
+				t.Fatal(err)
+			}
+			feature.Workstream.Name = "renamed workstream"
+			if err := a.RenameWorkstream(ctx, feature.Workstream); err != nil {
+				t.Fatal(err)
+			}
+			if s.count("workspace.create") != 1 || s.count("tab.create") != 1 {
+				t.Fatal("restored session created duplicate terminals")
+			}
+			if s.lastCall("tab.focus").Params["tab_id"] != s.panes[caller].TabID {
+				t.Fatal("restored session focused a different feature tab")
+			}
+		})
 	}
 }
 
@@ -520,50 +579,97 @@ func TestAdapterReopenRepairsOverviewRename(t *testing.T) {
 	}
 }
 
-func TestAdapterRecoversPendingPublishedWorkspaceMarker(t *testing.T) {
+func TestAdapterRecoversLegacyBindingWithoutMarker(t *testing.T) {
 	s, dir, feature := adapterFixture(t)
-	s.mu.Lock()
-	s.faults["workspace.report_metadata"] = []adapterFault{{Drop: true}}
-	s.mu.Unlock()
 	a := testAdapter(t, s, dir, "")
 	ctx := context.Background()
-	if err := a.OpenWorkstream(ctx, feature.Workstream); err == nil {
-		t.Fatal("expected lost marker-publication response")
+	if err := a.OpenWorkstream(ctx, feature.Workstream); err != nil {
+		t.Fatal(err)
 	}
 	data, err := os.ReadFile(a.statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var saved state
+	// Reproduce a v1.1 binding saved after the creation reply, but before
+	// metadata publication completed. Herdr then restores without metadata.
+	var saved map[string]any
 	if err := json.Unmarshal(data, &saved); err != nil {
 		t.Fatal(err)
 	}
-	previous := saved.Workspaces[workspaceKey(feature.Workstream)]
-	if previous == nil || !previous.Pending || previous.ID == "" {
-		t.Fatal("workspace creation was not persisted as pending before marker publication")
+	binding := saved["workspaces"].(map[string]any)[workspaceKey(feature.Workstream)].(map[string]any)
+	binding["pending"] = true
+	binding["nonce"] = "legacy-marker"
+	data, err = json.Marshal(saved)
+	if err != nil {
+		t.Fatal(err)
 	}
-	previousID, previousNonce := previous.ID, previous.Nonce
+	if err := os.WriteFile(a.statePath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	for id, workspace := range s.workspaces {
+		workspace.Tokens = map[string]string{}
+		s.workspaces[id] = workspace
+	}
+	caller := ""
+	for _, pane := range s.panes {
+		caller = pane.ID
+	}
+	s.mu.Unlock()
+	identity, err := testAdapter(t, s, dir, caller).Current(ctx)
+	if err != nil || identity.WorkstreamID != feature.Workstream.WorkstreamID {
+		t.Fatalf("legacy context = %+v, error = %v", identity, err)
+	}
 	if err := testAdapter(t, s, dir, "").OpenWorkstream(ctx, feature.Workstream); err != nil {
-		t.Fatalf("recovering published marker after lost response: %v", err)
+		t.Fatalf("recovering legacy binding: %v", err)
 	}
 	if s.count("workspace.create") != 1 || s.count("tab.create") != 0 {
-		t.Fatal("pending marker recovery created additional terminals")
+		t.Fatal("legacy binding recovery created additional terminals")
 	}
 	data, err = os.ReadFile(a.statePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(data, &saved); err != nil {
+	var recovered state
+	if err := json.Unmarshal(data, &recovered); err != nil {
 		t.Fatal(err)
 	}
-	recovered := saved.Workspaces[workspaceKey(feature.Workstream)]
-	if recovered.Pending || recovered.ID != previousID || recovered.Nonce != previousNonce {
-		t.Fatalf("pending binding was not recovered intact: %+v", recovered)
+	if recovered.Workspaces[workspaceKey(feature.Workstream)].Pending || strings.Contains(string(data), "nonce") {
+		t.Fatal("legacy binding retained pending state or custom marker")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.tabs[recovered.OverviewID].Label != "Overview" {
-		t.Fatal("pending recovery did not finish naming Overview")
+}
+
+func TestAdapterMetadataFailureKeepsConfirmedBinding(t *testing.T) {
+	for _, fault := range []adapterFault{{Drop: true}, {Reject: true}} {
+		t.Run(fmt.Sprintf("drop=%t", fault.Drop), func(t *testing.T) {
+			s, dir, feature := adapterFixture(t)
+			s.mu.Lock()
+			s.faults["workspace.report_metadata"] = []adapterFault{fault}
+			s.mu.Unlock()
+			a := testAdapter(t, s, dir, "")
+			ctx := context.Background()
+			if err := a.OpenWorkstream(ctx, feature.Workstream); err == nil {
+				t.Fatal("expected metadata failure")
+			}
+			data, err := os.ReadFile(a.statePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var saved state
+			if err := json.Unmarshal(data, &saved); err != nil {
+				t.Fatal(err)
+			}
+			binding := saved.Workspaces[workspaceKey(feature.Workstream)]
+			if binding.Pending || binding.ID == "" || binding.OverviewID == "" || strings.Contains(string(data), "nonce") {
+				t.Fatal("confirmed IDs were not saved independently of metadata")
+			}
+			if err := testAdapter(t, s, dir, "").OpenWorkstream(ctx, feature.Workstream); err != nil {
+				t.Fatal(err)
+			}
+			if s.count("workspace.create") != 1 {
+				t.Fatal("metadata failure duplicated a workspace")
+			}
+		})
 	}
 }
 

@@ -12,11 +12,8 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
-	"github.com/google/uuid"
 	"github.com/liamawhite/workstreams/pkg/multiplexer"
 )
-
-const bindingToken = "workstreams_binding"
 
 type Config struct {
 	SocketPath   string
@@ -59,7 +56,6 @@ type workspaceBinding struct {
 	Type         string                 `json:"type"`
 	WorkstreamID string                 `json:"workstream_id"`
 	ID           string                 `json:"workspace_id,omitempty"`
-	Nonce        string                 `json:"nonce"`
 	OverviewID   string                 `json:"overview_tab_id,omitempty"`
 	Pending      bool                   `json:"pending,omitempty"`
 	Features     map[string]*tabBinding `json:"features"`
@@ -118,7 +114,7 @@ func (a *Adapter) withState(ctx context.Context, fn func(*state) error) error {
 			return fmt.Errorf("invalid Herdr bindings in %s", a.statePath)
 		}
 		for _, b := range s.Workspaces {
-			if b == nil || b.Type == "" || b.WorkstreamID == "" || b.Nonce == "" || b.Features == nil {
+			if b == nil || b.Type == "" || b.WorkstreamID == "" || b.Features == nil {
 				return fmt.Errorf("invalid workspace binding in %s", a.statePath)
 			}
 			for _, t := range b.Features {
@@ -186,11 +182,32 @@ func (a *Adapter) uncertain() error {
 	return fmt.Errorf("a previous Herdr creation has an uncertain outcome; inspect the session and reconcile %s before retrying (no additional terminal was created)", a.statePath)
 }
 
-// A nonce corroborates a persisted local binding; metadata alone never adopts a
-// workspace. This prevents a different session reusing the same opaque ID.
-func verify(b *workspaceBinding, live workspaceInfo) error {
-	if live.Tokens[bindingToken] != b.Nonce {
-		return errors.New("herdr workspace identity changed or its binding marker is missing; refusing to reuse the terminal")
+// Native workspace and tab IDs survive Herdr session restoration; display
+// metadata does not. Only reuse a saved workspace with a surviving bound tab.
+func verify(b *workspaceBinding, live snapshot) error {
+	if live.hasTab(b.ID, b.OverviewID) {
+		return nil
+	}
+	for _, tab := range b.Features {
+		if !tab.Pending && live.hasTab(b.ID, tab.ID) {
+			return nil
+		}
+	}
+	return errors.New("herdr workspace has no surviving bound tabs; refusing to reuse the terminal")
+}
+
+func (a *Adapter) verifyBinding(s *state, b *workspaceBinding, live snapshot) error {
+	if err := verify(b, live); err != nil {
+		if b.Pending {
+			return a.uncertain()
+		}
+		return err
+	}
+	// Older releases saved confirmed IDs before publishing display metadata.
+	// Those IDs are sufficient to finish a pending binding after restoration.
+	if b.Pending {
+		b.Pending = false
+		return a.save(s)
 	}
 	return nil
 }
@@ -215,15 +232,12 @@ func (a *Adapter) Current(ctx context.Context) (multiplexer.Identity, error) {
 			if b.ID != result.Pane.WorkspaceID {
 				continue
 			}
-			w, ok := live.workspace(b.ID)
+			_, ok := live.workspace(b.ID)
 			if !ok {
 				return multiplexer.ErrNoContext
 			}
-			if err := verify(b, w); err != nil {
+			if err := a.verifyBinding(s, b, live); err != nil {
 				return err
-			}
-			if b.Pending {
-				return a.uncertain()
 			}
 			identity = multiplexer.Identity{Type: b.Type, WorkstreamID: b.WorkstreamID}
 			for id, t := range b.Features {
@@ -239,10 +253,10 @@ func (a *Adapter) Current(ctx context.Context) (multiplexer.Identity, error) {
 	return identity, err
 }
 
-func (a *Adapter) markWorkspace(ctx context.Context, b *workspaceBinding, w multiplexer.Workstream) error {
+func (a *Adapter) reportWorkspaceMetadata(ctx context.Context, b *workspaceBinding, w multiplexer.Workstream) error {
 	return a.client.Call(ctx, "workspace.report_metadata", map[string]any{
 		"workspace_id": b.ID, "source": "workstreams",
-		"tokens": map[string]string{bindingToken: b.Nonce, "workstream": w.Name, "type": w.Type},
+		"tokens": map[string]string{"workstream": w.Name, "type": w.Type},
 	}, nil)
 }
 
@@ -250,26 +264,15 @@ func (a *Adapter) renameWorkspace(ctx context.Context, b *workspaceBinding, w mu
 	if err := a.client.Call(ctx, "workspace.rename", map[string]string{"workspace_id": b.ID, "label": w.Type + "/" + w.Name}, nil); err != nil {
 		return err
 	}
-	return a.markWorkspace(ctx, b, w)
+	return a.reportWorkspaceMetadata(ctx, b, w)
 }
 
 func (a *Adapter) ensureWorkspace(ctx context.Context, s *state, w multiplexer.Workstream, live snapshot) (*workspaceBinding, error) {
 	key := workspaceKey(w)
 	b := s.Workspaces[key]
 	if b != nil {
-		if b.Pending {
-			// A lost reply after marker publication can be recovered safely.
-			if existing, ok := live.workspace(b.ID); ok && existing.Tokens[bindingToken] == b.Nonce {
-				b.Pending = false
-				if err := a.save(s); err != nil {
-					return nil, err
-				}
-			} else {
-				return nil, a.uncertain()
-			}
-		}
-		if existing, ok := live.workspace(b.ID); ok {
-			if err := verify(b, existing); err != nil {
+		if _, ok := live.workspace(b.ID); ok {
+			if err := a.verifyBinding(s, b, live); err != nil {
 				return nil, err
 			}
 			if err := a.renameWorkspace(ctx, b, w); err != nil {
@@ -284,8 +287,11 @@ func (a *Adapter) ensureWorkspace(ctx context.Context, s *state, w multiplexer.W
 			}
 			return b, nil
 		}
+		if b.Pending {
+			return nil, a.uncertain()
+		}
 	}
-	b = &workspaceBinding{Type: w.Type, WorkstreamID: w.WorkstreamID, Nonce: uuid.NewString(), Pending: true, Features: map[string]*tabBinding{}}
+	b = &workspaceBinding{Type: w.Type, WorkstreamID: w.WorkstreamID, Pending: true, Features: map[string]*tabBinding{}}
 	s.Workspaces[key] = b
 	if err := a.save(s); err != nil {
 		return nil, err
@@ -306,15 +312,11 @@ func (a *Adapter) ensureWorkspace(ctx context.Context, s *state, w multiplexer.W
 	if created.Workspace.ID == "" || created.Tab.ID == "" {
 		return nil, a.uncertain()
 	}
-	b.ID, b.OverviewID = created.Workspace.ID, created.Tab.ID
+	b.ID, b.OverviewID, b.Pending = created.Workspace.ID, created.Tab.ID, false
 	if err := a.save(s); err != nil {
 		return nil, err
 	}
-	if err := a.markWorkspace(ctx, b, w); err != nil {
-		return nil, err
-	}
-	b.Pending = false
-	if err := a.save(s); err != nil {
+	if err := a.reportWorkspaceMetadata(ctx, b, w); err != nil {
 		return nil, err
 	}
 	if err := a.client.Call(ctx, "tab.rename", map[string]string{"tab_id": b.OverviewID, "label": "Overview"}, nil); err != nil {
@@ -403,18 +405,18 @@ func (a *Adapter) rename(ctx context.Context, w multiplexer.Workstream, feature 
 		if b == nil {
 			return nil
 		}
-		if b.Pending {
-			return a.uncertain()
-		}
 		live, err := a.readSnapshot(ctx)
 		if err != nil {
 			return err
 		}
-		existing, ok := live.workspace(b.ID)
+		_, ok := live.workspace(b.ID)
 		if !ok {
+			if b.Pending {
+				return a.uncertain()
+			}
 			return nil
 		}
-		if err := verify(b, existing); err != nil {
+		if err := a.verifyBinding(s, b, live); err != nil {
 			return err
 		}
 		if feature == nil {
