@@ -22,7 +22,7 @@ import (
 
 const SchemaVersion = 2
 
-var keyPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+var keyPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 var repeatedDashes = regexp.MustCompile(`-{2,}`)
 
 type Home struct {
@@ -119,7 +119,7 @@ func Key(name string) (string, error) {
 
 func validateKey(key string) error {
 	if !keyPattern.MatchString(key) {
-		return fmt.Errorf("invalid key %q: use lowercase letters, digits, and single dashes, starting with a letter", key)
+		return fmt.Errorf("invalid key %q: use lowercase letters, digits, and single dashes, starting and ending with a letter or digit", key)
 	}
 	return nil
 }
