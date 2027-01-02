@@ -83,6 +83,37 @@ func (e environment) upstream(t *testing.T) string {
 	return path
 }
 
+func TestFeatureArchiveCleansSourceCheckout(t *testing.T) {
+	e := newEnvironment(t)
+	upstream := e.upstream(t)
+	e.run(t, binary, "types", "add", "service", "--repository", upstream)
+	e.run(t, binary, "add", "release", "--type", "service")
+	out := e.run(t, binary, "feature", "add", "rollout", "--type", "service", "--workstream", "release", "--json")
+	var result struct {
+		Selection workflow.Selection `json:"selection"`
+	}
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		t.Fatal(err)
+	}
+	f := result.Selection
+	repository := filepath.Join(f.Type.Home.Path, ".repos", "source.git")
+	checkout := filepath.Join(f.FeatureDir(), "source")
+	e.run(t, "git", "clone", "--bare", "--", upstream, repository)
+	e.run(t, "git", "--git-dir="+repository, "worktree", "add", "--no-track", "-b", "ws/release/rollout", checkout, "main")
+	e.run(t, binary, "feature", "archive", "rollout", "--type", "service", "--workstream", "release")
+	if _, err := os.Stat(checkout); !os.IsNotExist(err) {
+		t.Fatalf("archive retained source checkout: %v", err)
+	}
+	refs := e.run(t, "git", "--git-dir="+repository, "for-each-ref", "--format=%(refname)", "refs/heads/ws/release/rollout")
+	if strings.TrimSpace(refs) != "" {
+		t.Fatal("archive retained the source branch")
+	}
+	e.run(t, binary, "feature", "restore", "rollout", "--type", "service", "--workstream", "release")
+	if _, err := os.Stat(filepath.Join(f.FeatureDir(), ".feature.yaml")); err != nil {
+		t.Fatalf("archive removed feature metadata: %v", err)
+	}
+}
+
 func TestCLIWorkflowAcrossTypes(t *testing.T) {
 	e := newEnvironment(t)
 	upstream := e.upstream(t)
