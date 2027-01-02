@@ -100,6 +100,10 @@ func TestFeatureArchiveCleansSourceCheckout(t *testing.T) {
 	checkout := filepath.Join(f.FeatureDir(), "source")
 	e.run(t, "git", "clone", "--bare", "--", upstream, repository)
 	e.run(t, "git", "--git-dir="+repository, "worktree", "add", "--no-track", "-b", "ws/release/rollout", checkout, "main")
+	e.run(t, "git", "-C", checkout, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "--quiet", "-m", "Unpublished work")
+	if err := os.WriteFile(filepath.Join(checkout, "unfinished.txt"), []byte("Discard with the archived checkout\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	e.run(t, binary, "feature", "archive", "rollout", "--type", "service", "--workstream", "release")
 	if _, err := os.Stat(checkout); !os.IsNotExist(err) {
 		t.Fatalf("archive retained source checkout: %v", err)
