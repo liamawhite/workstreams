@@ -97,10 +97,12 @@ workstreams feature restore certificate-reload
 
 Archiving a feature removes its registered source worktrees and their local
 branches from the shared `.repos` stores. Metadata and notes stay in the home;
-remote branches are retained. Every checkout is checked before removal starts:
-modified, untracked, or ignored files, locked worktrees, and commits not retained
-by a freshly fetched remote branch block archiving. Commit and push work first,
-and move or remove local files you want to keep. No force removal is performed.
+remote branches are retained. Archiving discards modified, untracked, and ignored
+files in those source worktrees and deletes their local branches even when their
+commits have not been pushed or merged. Locked feature worktrees are removed too.
+No remote connection is needed. Commit and push anything you want to keep before
+archiving. Ownership checks still prevent removal of unrelated checkouts or a
+branch checked out elsewhere.
 
 An interrupted cleanup leaves the feature active and records progress in
 `.archive-cleanup.yaml` in the feature directory. Retry the archive command to

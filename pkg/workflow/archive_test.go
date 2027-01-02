@@ -85,7 +85,7 @@ func TestArchiveFeatureRemovesOnlyOwnedWorktreesAndBranches(t *testing.T) {
 	}
 }
 
-func TestArchiveRefusesUnsavedFilesBeforeRemovingAnyCheckout(t *testing.T) {
+func TestArchiveRemovesUnsavedAndLockedWorktrees(t *testing.T) {
 	for _, kind := range []string{"tracked", "untracked", "ignored", "locked"} {
 		t.Run(kind, func(t *testing.T) {
 			store, f, repository, first := archiveFixture(t)
@@ -110,20 +110,19 @@ func TestArchiveRefusesUnsavedFilesBeforeRemovingAnyCheckout(t *testing.T) {
 			case "locked":
 				runGit(t, "", "--git-dir="+secondRepository, "worktree", "lock", second)
 			}
-			if err := archiveFeature(t, store, f); err == nil {
-				t.Fatal("archive accepted unsafe checkout")
+			if err := archiveFeature(t, store, f); err != nil {
+				t.Fatal(err)
 			}
-			assertArchiveActive(t, store, f)
 			for _, path := range []string{first, second} {
-				if _, err := os.Stat(path); err != nil {
-					t.Fatalf("preflight removed checkout %s: %v", path, err)
+				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("archive retained checkout %s: %v", path, err)
 				}
 			}
 		})
 	}
 }
 
-func TestArchiveRefusesUnpublishedAndStaleRemoteCommits(t *testing.T) {
+func TestArchiveRemovesUnpublishedAndStaleRemoteCommits(t *testing.T) {
 	for _, pushed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unpublished", true: "deleted-remote-branch"}[pushed], func(t *testing.T) {
 			store, f, repository, checkout := archiveFixture(t)
@@ -134,12 +133,34 @@ func TestArchiveRefusesUnpublishedAndStaleRemoteCommits(t *testing.T) {
 				upstream := runGit(t, "", "--git-dir="+repository, "remote", "get-url", "origin")
 				runGit(t, upstream, "branch", "-D", "review")
 			}
-			if err := archiveFeature(t, store, f); err == nil || !strings.Contains(err.Error(), "push them before archiving") {
-				t.Fatalf("expected unpublished-commit refusal, got %v", err)
+			if err := archiveFeature(t, store, f); err != nil {
+				t.Fatal(err)
 			}
-			assertArchiveActive(t, store, f)
-			if _, err := os.Stat(checkout); err != nil {
-				t.Fatal("unpublished checkout was removed")
+			if _, err := os.Stat(checkout); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("unpublished checkout was retained")
+			}
+		})
+	}
+}
+
+func TestArchiveDoesNotRequireRemoteAccess(t *testing.T) {
+	for _, remote := range []string{"missing", "unavailable"} {
+		t.Run(remote, func(t *testing.T) {
+			store, f, repository, checkout := archiveFixture(t)
+			if remote == "missing" {
+				runGit(t, "", "--git-dir="+repository, "remote", "remove", "origin")
+			} else {
+				runGit(t, "", "--git-dir="+repository, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "unavailable.git"))
+			}
+			if err := archiveFeature(t, store, f); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(checkout); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("archive retained the checkout")
+			}
+			refs := runGit(t, "", "--git-dir="+repository, "for-each-ref", "--format=%(refname)", "refs/heads/ws/release/rollout")
+			if refs != "" {
+				t.Fatal("archive retained the local branch")
 			}
 		})
 	}

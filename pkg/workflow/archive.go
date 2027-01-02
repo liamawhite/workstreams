@@ -23,7 +23,6 @@ type archivePlan struct {
 
 type registeredWorktree struct {
 	Path, Branch, Head string
-	Locked             bool
 }
 
 func registeredWorktrees(ctx context.Context, repository string) ([]registeredWorktree, error) {
@@ -44,8 +43,6 @@ func registeredWorktrees(ctx context.Context, repository string) ([]registeredWo
 			current.Head = strings.TrimPrefix(field, "HEAD ")
 		case strings.HasPrefix(field, "branch "):
 			current.Branch = strings.TrimPrefix(field, "branch ")
-		case field == "locked", strings.HasPrefix(field, "locked "):
-			current.Locked = true
 		}
 	}
 	if current.Path != "" {
@@ -109,32 +106,6 @@ func discoverArchivePlan(ctx context.Context, selection Selection) (archivePlan,
 	return plan, nil
 }
 
-// retainedRemoteRef refreshes remote branches before proving that the checkout's
-// commits remain available after removing its local branch. Cached refs alone
-// are insufficient: the remote branch may have been deleted since the last fetch.
-func retainedRemoteRef(ctx context.Context, repository, head string) (string, error) {
-	remotes, err := git(ctx, "", "--git-dir="+repository, "remote")
-	if err != nil {
-		return "", err
-	}
-	for _, remote := range strings.Fields(remotes) {
-		prefix := "refs/remotes/" + remote + "/"
-		if _, err := git(ctx, "", "--git-dir="+repository, "fetch", "--no-tags", "--prune", "--", remote, "+refs/heads/*:"+prefix+"*"); err != nil {
-			continue
-		}
-		refs, err := git(ctx, "", "--git-dir="+repository, "for-each-ref", "--format=%(refname)", "--contains="+head, prefix)
-		if err != nil {
-			return "", err
-		}
-		for _, ref := range strings.Fields(refs) {
-			if !strings.HasSuffix(ref, "/HEAD") {
-				return ref, nil
-			}
-		}
-	}
-	return "", errors.New("commits are not retained by a reachable remote branch; push them before archiving (a remote may also be unavailable)")
-}
-
 func preflightArchiveCheckout(ctx context.Context, selection Selection, checkout archiveCheckout) (string, error) {
 	repository, err := archiveRepository(selection.Type.Home.Path, checkout.Repository)
 	if err != nil {
@@ -158,8 +129,8 @@ func preflightArchiveCheckout(ctx context.Context, selection Selection, checkout
 			continue
 		}
 		registered = true
-		if worktree.Locked || worktree.Head != checkout.Head || worktree.Branch != checkout.Branch {
-			return "", fmt.Errorf("worktree is locked or changed since archive began: %s", checkout.Path)
+		if worktree.Head != checkout.Head || worktree.Branch != checkout.Branch {
+			return "", fmt.Errorf("worktree changed since archive began: %s", checkout.Path)
 		}
 	}
 	_, statErr := os.Lstat(checkout.Path)
@@ -170,13 +141,6 @@ func preflightArchiveCheckout(ctx context.Context, selection Selection, checkout
 		common, err := git(ctx, checkout.Path, "rev-parse", "--path-format=absolute", "--git-common-dir")
 		if err != nil || common != repository {
 			return "", fmt.Errorf("checkout does not belong to shared repository %s", repository)
-		}
-		status, err := git(ctx, checkout.Path, "status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching")
-		if err != nil {
-			return "", err
-		}
-		if status != "" {
-			return "", fmt.Errorf("worktree has modified, untracked, or ignored files: %s; commit, move, or remove them before archiving", checkout.Path)
 		}
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return "", fmt.Errorf("refusing to remove an unregistered checkout: %s", checkout.Path)
@@ -196,7 +160,7 @@ func preflightArchiveCheckout(ctx context.Context, selection Selection, checkout
 			return "", fmt.Errorf("local branch changed since archive began: %s", checkout.Branch)
 		}
 	}
-	return retainedRemoteRef(ctx, repository, checkout.Head)
+	return checkout.Branch, nil
 }
 
 func cleanupFeature(ctx context.Context, selection Selection) error {
@@ -230,9 +194,9 @@ func cleanupFeature(ctx context.Context, selection Selection) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	retained := make([]string, len(plan.Checkouts))
+	branches := make([]string, len(plan.Checkouts))
 	for i, checkout := range plan.Checkouts {
-		retained[i], err = preflightArchiveCheckout(ctx, selection, checkout)
+		branches[i], err = preflightArchiveCheckout(ctx, selection, checkout)
 		if err != nil {
 			return fmt.Errorf("cannot archive feature %s: %w", selection.Feature.Key, err)
 		}
@@ -249,15 +213,13 @@ func cleanupFeature(ctx context.Context, selection Selection) error {
 			return err
 		}
 		if _, err := os.Lstat(checkout.Path); err == nil {
-			if _, err := git(ctx, "", "--git-dir="+repository, "worktree", "remove", "--", checkout.Path); err != nil {
+			if _, err := git(ctx, "", "--git-dir="+repository, "worktree", "remove", "--force", "--force", "--", checkout.Path); err != nil {
 				return fmt.Errorf("cleanup incomplete; archive metadata was not changed, retry archive to continue: %w", err)
 			}
 		}
-		if checkout.Branch != "" && retained[i] != "" {
-			branch := strings.TrimPrefix(checkout.Branch, "refs/heads/")
-			// A temporary upstream lets Git's normal safe branch deletion check
-			// the freshly fetched retaining ref, even for a --no-track branch.
-			if _, err := git(ctx, "", "--git-dir="+repository, "-c", "branch."+branch+".remote=.", "-c", "branch."+branch+".merge="+retained[i], "branch", "-d", "--", branch); err != nil {
+		if branches[i] != "" {
+			branch := strings.TrimPrefix(branches[i], "refs/heads/")
+			if _, err := git(ctx, "", "--git-dir="+repository, "branch", "-D", "--", branch); err != nil {
 				return fmt.Errorf("cleanup incomplete; archive metadata was not changed, retry archive to continue: %w", err)
 			}
 		}

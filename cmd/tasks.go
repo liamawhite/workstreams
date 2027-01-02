@@ -164,5 +164,8 @@ func (a *application) taskCommand(action string, feature bool) *cobra.Command {
 	if action == "list" {
 		command.Flags().BoolVar(&all, "all", false, "include archived tasks")
 	}
+	if action == "archive" && feature {
+		command.Short = "Archive a feature and delete its source worktrees and local branches"
+	}
 	return command
 }
