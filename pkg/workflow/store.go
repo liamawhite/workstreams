@@ -634,9 +634,22 @@ func (s *Store) Update(ctx context.Context, typeKey, workstream, feature, name s
 			r.Name = strings.TrimSpace(name)
 		}
 		if archived != nil {
+			if *archived && selection.Feature != nil {
+				if err := cleanupFeature(ctx, selection); err != nil {
+					return err
+				}
+			}
 			r.Archived = *archived
 		}
-		return write(path, r)
+		if err := write(path, r); err != nil {
+			return err
+		}
+		if archived != nil && *archived && selection.Feature != nil {
+			if err := os.Remove(filepath.Join(selection.FeatureDir(), ".archive-cleanup.yaml")); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("feature archived, but cleanup journal could not be removed: %w", err)
+			}
+		}
+		return nil
 	})
 	return selection, err
 }

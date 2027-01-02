@@ -95,8 +95,17 @@ workstreams feature list --all
 workstreams feature restore certificate-reload
 ```
 
-Archiving retains all files and worktrees. Recursive removal is unavailable;
-worktree-aware cleanup belongs to the home repository's tooling.
+Archiving a feature removes its registered source worktrees and their local
+branches from the shared `.repos` stores. Metadata and notes stay in the home;
+remote branches are retained. Every checkout is checked before removal starts:
+modified, untracked, or ignored files, locked worktrees, and commits not retained
+by a freshly fetched remote branch block archiving. Commit and push work first,
+and move or remove local files you want to keep. No force removal is performed.
+
+An interrupted cleanup leaves the feature active and records progress in
+`.archive-cleanup.yaml` in the feature directory. Retry the archive command to
+finish. Restoring a feature makes its metadata active again; recreate its source
+worktrees when resuming work. Archiving a whole workstream remains metadata-only.
 
 ## Directory layout
 
