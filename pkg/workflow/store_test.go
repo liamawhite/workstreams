@@ -60,6 +60,45 @@ func create(t *testing.T, store *Store, typeKey, workstream, name string) Select
 	return selection
 }
 
+func TestKeysAllowLeadingDigits(t *testing.T) {
+	for _, key := range []string{"2030-release", "2030", "1", "release-2030", "service"} {
+		if err := validateKey(key); err != nil {
+			t.Errorf("rejected valid key %q: %v", key, err)
+		}
+	}
+	for _, key := range []string{"", "-2030", "2030-", "2030--release", "2030/milestones", "../2030", "2030_RELEASE", "2030 release"} {
+		if err := validateKey(key); err == nil {
+			t.Errorf("accepted invalid key %q", key)
+		}
+	}
+	key, err := Key("2030 Release")
+	if err != nil || key != "2030-release" {
+		t.Fatalf("normalized key = %q, error = %v", key, err)
+	}
+}
+
+func TestNumericKeysPersistAndReload(t *testing.T) {
+	store, upstream := fixture(t)
+	addType(t, store, upstream, "2030")
+	w := create(t, store, "2030", "", "2030 Release")
+	f := create(t, store, "2030", w.Workstream.Key, "2 Milestones")
+	if w.Workstream.Key != "2030-release" || f.Feature.Key != "2-milestones" {
+		t.Fatal("numeric task names produced unexpected keys")
+	}
+	reopened, err := NewStore(store.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workstreams, err := reopened.List("2030", "", false)
+	if err != nil || len(workstreams) != 1 || workstreams[0].Workstream.ID != w.Workstream.ID {
+		t.Fatalf("reloaded workstreams = %+v, error = %v", workstreams, err)
+	}
+	features, err := reopened.List("2030", w.Workstream.Key, false)
+	if err != nil || len(features) != 1 || features[0].Feature.ID != f.Feature.ID {
+		t.Fatalf("reloaded features = %+v, error = %v", features, err)
+	}
+}
+
 func TestDefaultTypeHomesAndExplicitOverride(t *testing.T) {
 	userHome := t.TempDir()
 	t.Setenv("HOME", userHome)
